@@ -27,6 +27,8 @@ import groupchat
 import about
 import icons
 
+import customgroups
+
 # Optional spell checker:  pip install pyspellchecker
 try:
     from spellchecker import SpellChecker
@@ -134,9 +136,10 @@ def get_registered_usernames():
 
 class MessageService:
 
-    def __init__(self, username, on_message, find_peer, on_file=None, on_group=None):
+    def __init__(self, username, on_message, find_peer, on_file=None, on_group=None, on_cgroup=None):
         self.username = username
         self.on_group = on_group        # on_group(msg) for group_msg / group_sync
+        self.on_cgroup = on_cgroup      # on_cgroup(msg) for custom_group_msg / custom_group_sync
         self.on_message = on_message
         self.find_peer = find_peer
         self.on_file = on_file          # on_file(conn, header, leftover)
@@ -235,7 +238,7 @@ class MessageService:
             msg = json.loads(raw_message.decode("utf-8"))
 
             if msg.get("type") not in ("chat", "file", "share_list", "share_get", "share_notify",
-                                       "group_msg", "group_sync"):
+                                       "group_msg", "group_sync", "cgroup_msg", "cgroup_sync"):
                 return
 
             if msg.get("to") != self.username:
@@ -249,6 +252,16 @@ class MessageService:
                 sharedfiles.serve(conn, msg)
                 return
 
+            if msg.get("type") in ("cgroup_msg", "cgroup_sync"):
+                accepted = True
+                try:
+                    conn.sendall(b"OK\n")
+                except OSError:
+                    pass
+                if self.on_cgroup is not None:
+                    self.on_cgroup(msg)
+                return
+                        
             if msg.get("type") in ("group_msg", "group_sync"):
                 accepted = True
                 try:
@@ -947,7 +960,8 @@ def home_page(user_email):
     create_chat_table()
     sharedfiles.init(DB_NAME)
     groupchat.init(DB_NAME)
-
+    customgroups.init(DB_NAME)
+        
     conn = sqlite3.connect(DB_NAME)
     try:
         cursor = conn.cursor()
@@ -1885,6 +1899,111 @@ def home_page(user_email):
             font_px()
         )
 
+    def send_to_peer(name, obj):
+        return message_service.send_json(name, obj) if message_service else False
+
+    def on_cgroup_event(msg):
+        """Network thread: a custom group message / group update arrived."""
+        try:
+            result = customgroups.handle_incoming(local_username, msg)
+        except sqlite3.Error as e:
+            print("[CGROUP] Database error:", e)
+            return
+
+        if not result:
+            return
+
+        def handle():
+            try:
+                if not win.winfo_exists():
+                    return
+
+                if result["kind"] == "sync":
+                    render_users()
+                    return
+
+                group_win = customgroups.get_window(result["gid"])
+                was_active = False
+                if group_win:
+                    group_win.on_message(result["sender"], result["text"])
+                    was_active = group_win.is_active()
+
+                if not was_active:
+                    key = "cg:" + result["gid"]
+                    unread[key] = unread.get(key, 0) + 1
+
+                render_users()
+
+                if not (state["sound_when"] == "background" and was_active):
+                    play_event_sound("message")
+
+            except tk.TclError as e:
+                print("[CGROUP] UI error:", e)
+
+        try:
+            win.after(0, handle)
+        except tk.TclError:
+            pass
+
+    def open_custom_group(gid):
+        unread.pop("cg:" + gid, None)
+        render_users()
+        customgroups.open_group_window(
+            win, local_username, gid, send_to_peer, ChatView, font_px()
+        )
+
+    def create_group_clicked():
+        customgroups.open_create_dialog(
+            win, local_username,
+            lambda: list(known_users.keys()),
+            send_to_peer,
+            open_custom_group
+        )
+
+    def add_custom_groups():
+        """'Groups' section: my groups + the Create Group link."""
+        tk.Label(
+            online_users_frame, text="Groups", font=style.ui_font(10, True),
+            bg=style.CARD, fg=style.WHITE, anchor="w"
+        ).pack(fill="x", padx=10, pady=(8, 2))
+
+        try:
+            groups = customgroups.list_groups(local_username)
+        except sqlite3.Error as e:
+            print("[CGROUP] Could not load groups:", e)
+            groups = []
+
+        for gid, name in groups:
+            count = unread.get("cg:" + gid, 0)
+            row = tk.Frame(online_users_frame, bg=style.CARD)
+            row.pack(fill="x", padx=10, pady=3)
+
+            icon = tk.Label(row, text="👥", bg=style.CARD, fg=style.ACCENT,
+                            font=PANEL_FONT, cursor="hand2")
+            icon.pack(side="left", padx=(0, 7))
+            label = tk.Label(
+                row, text=f"{name}  ({count})" if count else name,
+                font=PANEL_FONT, bg=style.CARD,
+                fg=style.ACCENT if count else style.WHITE,
+                cursor="hand2", anchor="w"
+            )
+            label.pack(side="left", fill="x", expand=True)
+
+            for widget in (row, icon, label):
+                widget.bind("<Button-1>",
+                            lambda e, g=gid: open_custom_group(g))
+
+        create = tk.Label(
+            online_users_frame, text="＋ Create Group", font=PANEL_FONT,
+            bg=style.CARD, fg=style.ACCENT, cursor="hand2", anchor="w"
+        )
+        create.pack(fill="x", padx=10, pady=(4, 2))
+        create.bind("<Button-1>", lambda e: create_group_clicked())
+
+        tk.Frame(online_users_frame, bg=style.BORDER, height=1).pack(
+            fill="x", padx=10, pady=(4, 2)
+        )
+        
     def add_group_row():
         """'General Group' stays pinned at the top of the LAN Users list."""
         count = unread.get(groupchat.UNREAD_KEY, 0)
@@ -1917,6 +2036,13 @@ def home_page(user_email):
             fill="x", padx=10, pady=(4, 2)
         )
 
+    def render_users():
+        for widget in online_users_frame.winfo_children():
+            widget.destroy()
+
+        add_group_row()
+        add_custom_groups()
+
         tk.Label(
             online_users_frame,
             text="Lan Users",
@@ -1925,12 +2051,6 @@ def home_page(user_email):
             fg=style.WHITE,
             anchor="w"
         ).pack(fill="x", padx=10, pady=(8, 4))
-
-    def render_users():
-        for widget in online_users_frame.winfo_children():
-            widget.destroy()
-
-        add_group_row()
 
         visible_users = [
             user
@@ -2084,7 +2204,8 @@ def home_page(user_email):
         on_message=on_incoming_message,
         find_peer=find_peer,
         on_file=handle_incoming_file,
-        on_group=on_group_event
+        on_group=on_group_event,
+        on_cgroup=on_cgroup_event
     )
 
     chat_started = message_service.start()

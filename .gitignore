@@ -1,6 +1,7 @@
 # user data (har PC ka apna)
 lan_connect_project.db
 network_settings.json
+email_config.json
 theme_pref.json
 shared_files/
 
