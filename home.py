@@ -654,7 +654,20 @@ class ChatView(tk.Frame):
                     label.config(text=text)
             except tk.TclError:
                 pass
+    
+    def add_notice(self, text, day=None):
+        """Centered small line for system messages (added / removed / left)."""
+        if day is not None and day != self._last_day:
+            self._add_separator(day)
+            self._last_day = day
+        self._refresh_separators()
 
+        row = tk.Frame(self.inner, bg=style.BG)
+        row.pack(fill="x", pady=(0, 10))
+        tk.Label(row, text=text, bg=style.BG, fg=style.MUTED,
+                 font=(style.FONT, 9)).pack()
+        self.after_idle(self.scroll_to_end)
+    
     def add_message(self, text, time_text, is_me, day=None, actions=None):
         """day: date of the message (a heading is added when the day
         changes).  actions: [(label, function)] shown under the text."""
@@ -1858,7 +1871,17 @@ def home_page(user_email):
                     return
 
                 group_win = groupchat.window_open()
-
+                
+                if result["kind"] == "removed":
+                    if group_win:
+                        group_win.close()
+                    messagebox.showinfo(
+                        "Group",
+                        "You were removed from the General Group.",
+                        parent=win
+                    )
+                    return
+                
                 if result["kind"] == "sync":
                     if group_win:
                         group_win.on_members_changed()
@@ -1917,7 +1940,20 @@ def home_page(user_email):
             try:
                 if not win.winfo_exists():
                     return
-
+                
+                if result["kind"] == "removed":
+                    group_win = customgroups.get_window(result["gid"])
+                    if group_win:
+                        group_win.close()
+                    unread.pop("cg:" + result["gid"], None)
+                    render_users()
+                    messagebox.showinfo(
+                        "Group",
+                        f"You are no longer in the group '{result['name']}'.",
+                        parent=win
+                    )
+                    return
+                
                 if result["kind"] == "sync":
                     render_users()
                     return
@@ -1949,7 +1985,8 @@ def home_page(user_email):
         unread.pop("cg:" + gid, None)
         render_users()
         customgroups.open_group_window(
-            win, local_username, gid, send_to_peer, ChatView, font_px()
+            win, local_username, gid, send_to_peer, ChatView, font_px(),
+            render_users
         )
 
     def create_group_clicked():
@@ -1961,12 +1998,7 @@ def home_page(user_email):
         )
 
     def add_custom_groups():
-        """'Groups' section: my groups + the Create Group link."""
-        tk.Label(
-            online_users_frame, text="Groups", font=style.ui_font(10, True),
-            bg=style.CARD, fg=style.WHITE, anchor="w"
-        ).pack(fill="x", padx=10, pady=(8, 2))
-
+        """Your own groups (shown under General Group)."""
         try:
             groups = customgroups.list_groups(local_username)
         except sqlite3.Error as e:
@@ -1992,20 +2024,25 @@ def home_page(user_email):
             for widget in (row, icon, label):
                 widget.bind("<Button-1>",
                             lambda e, g=gid: open_custom_group(g))
-
-        create = tk.Label(
-            online_users_frame, text="＋ Create Group", font=PANEL_FONT,
-            bg=style.CARD, fg=style.ACCENT, cursor="hand2", anchor="w"
-        )
-        create.pack(fill="x", padx=10, pady=(4, 2))
-        create.bind("<Button-1>", lambda e: create_group_clicked())
-
-        tk.Frame(online_users_frame, bg=style.BORDER, height=1).pack(
-            fill="x", padx=10, pady=(4, 2)
-        )
         
     def add_group_row():
-        """'General Group' stays pinned at the top of the LAN Users list."""
+        """'Groups  +' heading, then 'General Group' pinned below it."""
+        head = tk.Frame(online_users_frame, bg=style.CARD)
+        head.pack(fill="x", padx=10, pady=(8, 2))
+
+        tk.Label(
+            head, text="Groups", font=style.ui_font(10, True),
+            bg=style.CARD, fg=style.WHITE, anchor="w"
+        ).pack(side="left")
+
+        plus = tk.Label(
+            head, text="＋", font=style.ui_font(12, True),
+            bg=style.CARD, fg=style.ACCENT, cursor="hand2"
+        )
+        plus.pack(side="left", padx=(8, 0))
+        plus.bind("<Button-1>", lambda e: create_group_clicked())
+        ToolTip(plus, "Create Group")
+
         count = unread.get(groupchat.UNREAD_KEY, 0)
 
         row = tk.Frame(online_users_frame, bg=style.CARD)
@@ -2021,7 +2058,7 @@ def home_page(user_email):
             row,
             text=f"{groupchat.GROUP_NAME}  ({count})" if count
             else groupchat.GROUP_NAME,
-            font=style.ui_font(10, True),
+            font=PANEL_FONT,
             bg=style.CARD,
             fg=style.ACCENT if count else style.WHITE,
             cursor="hand2",
@@ -2031,10 +2068,6 @@ def home_page(user_email):
 
         for widget in (row, icon, name_label):
             widget.bind("<Button-1>", lambda event: open_group_chat())
-
-        tk.Frame(online_users_frame, bg=style.BORDER, height=1).pack(
-            fill="x", padx=10, pady=(4, 2)
-        )
 
     def render_users():
         for widget in online_users_frame.winfo_children():
