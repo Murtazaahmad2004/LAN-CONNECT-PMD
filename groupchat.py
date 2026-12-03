@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from tkinter import messagebox
 
 import style
+import uikit as ui
 
 GROUP_ID = "general"
 GROUP_NAME = "General Group"
@@ -125,6 +126,7 @@ def add_members(me, names, added_by=None):
         conn.close()
     return added
 
+
 def remove_members(me, names):
     """Removes the given names from this viewer's member list."""
     conn = _connect()
@@ -137,6 +139,7 @@ def remove_members(me, names):
         conn.commit()
     finally:
         conn.close()
+
 
 def save_message(me, uid, sender, text, kind="message"):
     """Stores one message.  Returns True if it is new, False if a message with
@@ -298,78 +301,29 @@ class GroupWindow:
         top = self.top
         top.title(GROUP_NAME)
         top.configure(bg=style.BG)
-        top.minsize(520, 420)
+        top.minsize(520, 440)
         try:
             style.set_app_icon(top)
         except Exception:
             pass
         try:
-            style.center_window(top, 720, 560)
+            style.center_window(top, 720, 600)
         except Exception:
-            top.geometry("720x560")
+            top.geometry("720x600")
 
         # ---- header
-                # ---- header
-        header = tk.Frame(top, bg=style.CARD)
-        header.pack(fill="x")
-        tk.Frame(top, bg=style.BORDER, height=1).pack(fill="x")
+        self.members_label, actions = ui.window_header(top, GROUP_NAME)
+        ui.header_button(actions, "＋ Add", self.add_members_dialog, "primary")
+        ui.header_button(actions, "Remove", self.remove_dialog)
+        ui.header_button(actions, "Leave", self.leave_group)
 
-        tk.Label(header, text="👥", font=style.ui_font(20), bg=style.CARD,
-                 fg=style.ACCENT).pack(side="left", padx=(16, 10), pady=12)
-
-        titles = tk.Frame(header, bg=style.CARD)
-        titles.pack(side="left", pady=10)
-        tk.Label(titles, text=GROUP_NAME, font=style.ui_font(14, True),
-                 bg=style.CARD, fg=style.WHITE, anchor="w").pack(anchor="w")
-        self.members_label = tk.Label(titles, text="", font=(style.FONT, 9),
-                                      bg=style.CARD, fg=style.MUTED, anchor="w")
-        self.members_label.pack(anchor="w")
-
-        actions = tk.Frame(header, bg=style.CARD)
-        actions.pack(side="right", padx=12)
-        style.make_button(actions, "＋ Add", self.add_members_dialog,
-                          kind="primary", width=9, pady=5,
-                          font=style.SMALL_FONT).pack(side="right", padx=(6, 0))
-        style.make_button(actions, "Remove", self.remove_dialog,
-                          kind="secondary", width=9, pady=5,
-                          font=style.SMALL_FONT).pack(side="right", padx=3)
-        style.make_button(actions, "Leave", self.leave_group,
-                          kind="secondary", width=9, pady=5,
-                          font=style.SMALL_FONT).pack(side="right", padx=3)
-
-        # ---- bottom (packed before the chat so it stays visible)
-        bottom = tk.Frame(top, bg=style.CARD)
-        bottom.pack(side="bottom", fill="x", padx=10, pady=10)
-        self.status = tk.Label(
-            top, text="", bg=style.BG, fg=style.MUTED, font=(style.FONT, 9), anchor="w"
-        )
-        self.status.pack(side="bottom", fill="x", padx=14)
-
-        self.input = tk.Text(
-            bottom,
-            font=(style.FONT, font_size),
-            width=1,
-            height=3,
-            wrap="word",
-            bg=style.INPUT_BG,
-            fg=style.BLACK,
-            insertbackground=style.BLACK,
-            relief="flat",
-            padx=10,
-            pady=8,
-            highlightthickness=1,
-            highlightbackground=style.BORDER,
-            highlightcolor=style.ACCENT,
-        )
-        self.input.pack(side="left", fill="x", expand=True, padx=8, pady=8)
-        style.make_button(bottom, "Send", self.send, kind="primary").pack(
-            side="right", padx=8, pady=8
-        )
-        self.input.bind("<Return>", self._on_enter)
+        # ---- composer (packed before the chat so it stays visible)
+        self.input, self.status = ui.build_composer(
+            top, font_size, f"Message {GROUP_NAME}...", self.send)
 
         # ---- messages
         self.chat = chat_view_cls(top, font_size)
-        self.chat.pack(fill="both", expand=True, padx=10, pady=(6, 4))
+        self.chat.pack(fill="both", expand=True, padx=ui.MARGIN, pady=(12, 4))
 
         self.sync_new()  # shows the saved history
         top.protocol("WM_DELETE_WINDOW", self.close)
@@ -441,14 +395,8 @@ class GroupWindow:
         self.sync_new()
 
     # ---------------- sending ----------------
-    def _on_enter(self, event):
-        if event.state & 0x1:  # Shift+Enter = new line
-            return None
-        self.send()
-        return "break"
-
     def send(self):
-        text = self.input.get("1.0", "end-1c").strip()
+        text = self.input.value()
         if not text:
             return
         targets = [m for m in get_members(self.me) if m.lower() != self.me.lower()]
@@ -456,7 +404,7 @@ class GroupWindow:
             messagebox.showinfo(
                 GROUP_NAME,
                 "There are no other members in the group yet.\n\n"
-                "Click 'Add new members' to add the users who are online.",
+                "Click '＋ Add' to add the users who are online.",
                 parent=self.top,
             )
             return
@@ -469,15 +417,18 @@ class GroupWindow:
             return
 
         self.sync_new()
-        self.input.delete("1.0", "end")
-        self.status.config(text="Sending...")
+        self.input.clear()
+        ui.set_status(self.status, "Sending...")
 
         def done(ok, failed):
             if failed:
-                msg = "Not delivered (offline): " + ", ".join(failed)
+                self.ui(lambda: ui.set_status(
+                    self.status,
+                    "Not delivered (offline): " + ", ".join(failed),
+                    error=True))
             else:
-                msg = f"Delivered to {len(ok)} member(s)."
-            self.ui(lambda: self.status.config(text=msg))
+                self.ui(lambda: ui.set_status(
+                    self.status, f"Delivered to {len(ok)} member(s)."))
 
         _deliver(
             self.send_json,
@@ -485,6 +436,51 @@ class GroupWindow:
             {"type": "group_msg", "id": uid, "group": GROUP_ID, "text": text},
             done,
         )
+
+    # ---------------- shared dialog skeleton ----------------
+    def _picker_dialog(self, title, subtitle, items, sub, empty_text,
+                       action_text, on_action, quick=()):
+        """Builds an add/remove dialog: header, searchable list, buttons."""
+        dlg = tk.Toplevel(self.top)
+        dlg.title(title)
+        dlg.configure(bg=style.BG)
+        dlg.transient(self.top)
+        try:
+            style.center_window(dlg, 440, 560)
+        except Exception:
+            dlg.geometry("440x560")
+
+        ui.dialog_header(dlg, title, subtitle)
+        bar = ui.footer(dlg)
+
+        if not items:
+            ui.button_bar(bar, [("Close", dlg.destroy, "secondary")])
+            tk.Label(dlg, text=empty_text, bg=style.BG, fg=ui.MUTED,
+                     justify="center", font=style.INPUT_FONT).pack(
+                expand=True, padx=20, pady=20)
+        else:
+            body = tk.Frame(dlg, bg=style.BG)
+            body.pack(fill="both", expand=True, padx=ui.MARGIN, pady=(16, 0))
+            picker = ui.Picker(body, items, title="Users", sub=sub,
+                               placeholder="Search by name...", quick=quick)
+            picker.frame.pack(fill="both", expand=True, pady=(0, 4))
+
+            def run():
+                chosen = picker.chosen()
+                if not chosen:
+                    messagebox.showinfo(
+                        GROUP_NAME, "Please select at least one user.",
+                        parent=dlg)
+                    return
+                if on_action(dlg, chosen):
+                    dlg.destroy()
+
+            ui.button_bar(bar, [("Cancel", dlg.destroy, "secondary"),
+                                (action_text, run, "primary")])
+        try:
+            dlg.grab_set()
+        except tk.TclError:
+            pass
 
     # ---------------- add members ----------------
     def add_members_dialog(self):
@@ -502,91 +498,21 @@ class GroupWindow:
                 online[name] = status
         names = sorted(online, key=str.lower)
 
-        dlg = tk.Toplevel(self.top)
-        dlg.title("Add new members")
-        dlg.configure(bg=style.BG)
-        dlg.transient(self.top)
-        try:
-            style.center_window(dlg, 360, 420)
-        except Exception:
-            dlg.geometry("360x420")
+        def sub(n):
+            return {"Busy": "Busy", "Inactive": "Away"}.get(online[n], "Online")
 
-        tk.Label(
-            dlg,
-            text="Users who are online",
-            font=style.ui_font(11, True),
-            bg=style.BG,
-            fg=style.WHITE,
-        ).pack(anchor="w", padx=16, pady=(14, 2))
+        def on_action(dlg, chosen):
+            self.add_chosen(chosen)
+            return True
 
-        buttons = tk.Frame(dlg, bg=style.BG)
-        buttons.pack(side="bottom", fill="x", padx=16, pady=12)
-        style.make_button(
-            buttons, "Cancel", dlg.destroy, kind="secondary", width=10
-        ).pack(side="right", padx=4)
-
-        if not names:
-            tk.Label(
-                dlg,
-                text="No other user is online right now,\n"
-                "or everyone online is already in the group.",
-                bg=style.BG,
-                fg=style.MUTED,
-                justify="left",
-            ).pack(anchor="w", padx=16, pady=20)
-        else:
-            tk.Label(
-                dlg,
-                text="Click to select one or more users.",
-                bg=style.BG,
-                fg=style.MUTED,
-                font=(style.FONT, 9),
-            ).pack(anchor="w", padx=16, pady=(0, 6))
-
-            box = tk.Frame(dlg, bg=style.BG)
-            box.pack(fill="both", expand=True, padx=16)
-            lb = tk.Listbox(
-                box,
-                selectmode="multiple",
-                activestyle="none",
-                font=(style.FONT, 11),
-                bg=style.INPUT_BG,
-                fg=style.BLACK,
-                selectbackground=style.ACCENT,
-                selectforeground=style.ON_ACCENT,
-                highlightthickness=1,
-                highlightbackground=style.BORDER,
-                relief="flat",
-                exportselection=False,
-            )
-            sb = tk.Scrollbar(box, orient="vertical", command=lb.yview)
-            lb.configure(yscrollcommand=sb.set)
-            sb.pack(side="right", fill="y")
-            lb.pack(side="left", fill="both", expand=True)
-            for n in names:
-                suffix = {"Busy": "   (Busy)", "Inactive": "   (Away)"}.get(
-                    online[n], ""
-                )
-                lb.insert("end", f"{n}{suffix}")
-
-            def add_selected():
-                chosen = [names[i] for i in lb.curselection()]
-                if not chosen:
-                    messagebox.showinfo(
-                        GROUP_NAME, "Please select at least one user.", parent=dlg
-                    )
-                    return
-                dlg.destroy()
-                self.add_chosen(chosen)
-
-            style.make_button(
-                buttons, "Add selected", add_selected, kind="primary", width=14
-            ).pack(side="right", padx=4)
-
-        try:
-            dlg.grab_set()
-        except tk.TclError:
-            pass
+        self._picker_dialog(
+            "Add new members", "Users who are online and not in the group yet.",
+            names, sub,
+            "No other user is online right now,\n"
+            "or everyone online is already in the group.",
+            "Add selected", on_action,
+            quick=[("Select all", lambda p: p.select_all()),
+                   ("Clear", lambda p: p.clear())])
 
     def add_chosen(self, chosen):
         sync_id = uuid.uuid4().hex
@@ -594,7 +520,8 @@ class GroupWindow:
             add_members(self.me, [self.me])
             newly = add_members(self.me, chosen, added_by=self.me)
             if not newly:
-                self.status.config(text="Selected user(s) are already members.")
+                ui.set_status(self.status,
+                              "Selected user(s) are already members.")
                 return
             everyone = get_members(self.me)
             save_message(
@@ -609,13 +536,13 @@ class GroupWindow:
             return
 
         self.sync_new()
-        self.status.config(text="Adding " + ", ".join(newly) + "...")
+        ui.set_status(self.status, "Adding " + ", ".join(newly) + "...")
 
         def done(ok, failed):
             msg = "Added: " + ", ".join(newly) + "."
             if failed:
                 msg += "  Could not reach: " + ", ".join(failed) + "."
-            self.ui(lambda: self.status.config(text=msg))
+            self.ui(lambda: ui.set_status(self.status, msg))
 
         # every member (new and old) gets the full member list
         _deliver(
@@ -631,94 +558,27 @@ class GroupWindow:
             done,
         )
 
-        # ---------------- remove members / leave ----------------
-
+    # ---------------- remove members / leave ----------------
     def remove_dialog(self):
         names = [m for m in get_members(self.me) if m.lower() != self.me.lower()]
 
-        dlg = tk.Toplevel(self.top)
-        dlg.title("Remove members")
-        dlg.configure(bg=style.BG)
-        dlg.transient(self.top)
-        try:
-            style.center_window(dlg, 360, 420)
-        except Exception:
-            dlg.geometry("360x420")
+        def on_action(dlg, chosen):
+            if messagebox.askyesno(
+                "Remove members",
+                "Remove from the group:\n\n" + "\n".join(chosen),
+                parent=dlg,
+            ):
+                self.remove_chosen(chosen)
+                return True
+            return False
 
-        tk.Label(
-            dlg,
-            text="Remove members",
-            font=style.ui_font(11, True),
-            bg=style.BG,
-            fg=style.WHITE,
-        ).pack(anchor="w", padx=16, pady=(14, 2))
-
-        buttons = tk.Frame(dlg, bg=style.BG)
-        buttons.pack(side="bottom", fill="x", padx=16, pady=12)
-        style.make_button(
-            buttons, "Cancel", dlg.destroy, kind="secondary", width=10
-        ).pack(side="right", padx=4)
-
-        if not names:
-            tk.Label(
-                dlg,
-                text="There are no other members to remove.",
-                bg=style.BG,
-                fg=style.MUTED,
-            ).pack(anchor="w", padx=16, pady=20)
-        else:
-            tk.Label(
-                dlg,
-                text="Select one or more members.",
-                bg=style.BG,
-                fg=style.MUTED,
-                font=(style.FONT, 9),
-            ).pack(anchor="w", padx=16, pady=(0, 6))
-            box = tk.Frame(dlg, bg=style.BG)
-            box.pack(fill="both", expand=True, padx=16)
-            lb = tk.Listbox(
-                box,
-                selectmode="multiple",
-                activestyle="none",
-                font=(style.FONT, 11),
-                bg=style.INPUT_BG,
-                fg=style.BLACK,
-                selectbackground=style.ACCENT,
-                selectforeground=style.ON_ACCENT,
-                highlightthickness=1,
-                highlightbackground=style.BORDER,
-                relief="flat",
-                exportselection=False,
-            )
-            sb = tk.Scrollbar(box, orient="vertical", command=lb.yview)
-            lb.configure(yscrollcommand=sb.set)
-            sb.pack(side="right", fill="y")
-            lb.pack(side="left", fill="both", expand=True)
-            for n in names:
-                lb.insert("end", n)
-
-            def remove_selected():
-                chosen = [names[i] for i in lb.curselection()]
-                if not chosen:
-                    messagebox.showinfo(
-                        GROUP_NAME, "Please select at least one member.", parent=dlg
-                    )
-                    return
-                if messagebox.askyesno(
-                    "Remove members",
-                    "Remove from the group:\n\n" + "\n".join(chosen),
-                    parent=dlg,
-                ):
-                    dlg.destroy()
-                    self.remove_chosen(chosen)
-
-            style.make_button(
-                buttons, "Remove selected", remove_selected, kind="primary", width=15
-            ).pack(side="right", padx=4)
-        try:
-            dlg.grab_set()
-        except tk.TclError:
-            pass
+        self._picker_dialog(
+            "Remove members", "Choose who to remove from the group.",
+            names, None,
+            "There are no other members to remove.",
+            "Remove selected", on_action,
+            quick=[("Select all", lambda p: p.select_all()),
+                   ("Clear", lambda p: p.clear())])
 
     def remove_chosen(self, chosen):
         sync_id = uuid.uuid4().hex
@@ -738,13 +598,13 @@ class GroupWindow:
             return
 
         self.sync_new()
-        self.status.config(text="Removing " + ", ".join(chosen) + "...")
+        ui.set_status(self.status, "Removing " + ", ".join(chosen) + "...")
 
         def done(ok, failed):
             msg = "Removed: " + ", ".join(chosen) + "."
             if failed:
                 msg += "  Could not reach: " + ", ".join(failed) + "."
-            self.ui(lambda: self.status.config(text=msg))
+            self.ui(lambda: ui.set_status(self.status, msg))
 
         # removed people are told too, so their group is cleared
         _deliver(
