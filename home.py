@@ -27,24 +27,29 @@ import groupchat
 import about
 import icons
 
+import secrets
+import email_verify
+
+from tkinter import simpledialog
 import customgroups
 
 # Optional spell checker:  pip install pyspellchecker
 try:
     from spellchecker import SpellChecker
+
     _SPELL = SpellChecker()
 except Exception:
     _SPELL = None
 
 try:
-    import winsound          # Windows system sounds (other systems: bell)
+    import winsound  # Windows system sounds (other systems: bell)
 except ImportError:
     winsound = None
 
 DB_NAME = style.data_path("lan_connect_project.db")
 
-PORT_TRIES = 10            # ports CHAT_PORT .. CHAT_PORT+9 are tried (several apps on one PC)
-RECENT_LIMIT = 30          # how many old messages "Display recent messages" shows
+PORT_TRIES = 10  # ports CHAT_PORT .. CHAT_PORT+9 are tried (several apps on one PC)
+RECENT_LIMIT = 30  # how many old messages "Display recent messages" shows
 WORD_RE = re.compile(r"[A-Za-z']+")
 
 
@@ -66,8 +71,7 @@ def create_chat_table():
         if "msg_uid" not in columns:
             conn.execute("ALTER TABLE messages ADD COLUMN msg_uid TEXT")
         conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_uid "
-            "ON messages(msg_uid)"
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_uid " "ON messages(msg_uid)"
         )
         conn.commit()
     finally:
@@ -115,6 +119,7 @@ def get_chat_history(local_username, peer_username):
     finally:
         conn.close()
 
+
 def get_registered_usernames():
     conn = sqlite3.connect(DB_NAME, timeout=30)
     try:
@@ -123,9 +128,7 @@ def get_registered_usernames():
         usernames = []
 
         for firstname, lastname in cursor.fetchall():
-            username = " ".join(
-                part for part in (firstname, lastname) if part
-            ).strip()
+            username = " ".join(part for part in (firstname, lastname) if part).strip()
 
             if username and username not in usernames:
                 usernames.append(username)
@@ -134,15 +137,26 @@ def get_registered_usernames():
     finally:
         conn.close()
 
+
 class MessageService:
 
-    def __init__(self, username, on_message, find_peer, on_file=None, on_group=None, on_cgroup=None):
+    def __init__(
+        self,
+        username,
+        on_message,
+        find_peer,
+        on_file=None,
+        on_group=None,
+        on_cgroup=None,
+    ):
         self.username = username
-        self.on_group = on_group        # on_group(msg) for group_msg / group_sync
-        self.on_cgroup = on_cgroup      # on_cgroup(msg) for custom_group_msg / custom_group_sync
+        self.on_group = on_group  # on_group(msg) for group_msg / group_sync
+        self.on_cgroup = (
+            on_cgroup  # on_cgroup(msg) for custom_group_msg / custom_group_sync
+        )
         self.on_message = on_message
         self.find_peer = find_peer
-        self.on_file = on_file          # on_file(conn, header, leftover)
+        self.on_file = on_file  # on_file(conn, header, leftover)
         self.running = False
         self.server = None
 
@@ -157,17 +171,9 @@ class MessageService:
                 # On Windows SO_REUSEADDR lets TWO programs share one port,
                 # and messages then go to the wrong one. Use an exclusive bind.
                 if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                    sock.setsockopt(
-                        socket.SOL_SOCKET,
-                        socket.SO_EXCLUSIVEADDRUSE,
-                        1
-                    )
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 else:
-                    sock.setsockopt(
-                        socket.SOL_SOCKET,
-                        socket.SO_REUSEADDR,
-                        1
-                    )
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
                 sock.bind(("", port))
                 sock.listen(10)
@@ -182,15 +188,9 @@ class MessageService:
             self.port = port
             self.running = True
 
-            threading.Thread(
-                target=self._accept_loop,
-                daemon=True
-            ).start()
+            threading.Thread(target=self._accept_loop, daemon=True).start()
 
-            print(
-                f"[CHAT] Server started for {self.username} "
-                f"on port {port}"
-            )
+            print(f"[CHAT] Server started for {self.username} " f"on port {port}")
             return True
 
         print("[CHAT] Server could not start on any port.")
@@ -202,11 +202,7 @@ class MessageService:
                 conn, address = self.server.accept()
                 print(f"[CHAT] Incoming connection from {address}")
 
-                threading.Thread(
-                    target=self._handle,
-                    args=(conn,),
-                    daemon=True
-                ).start()
+                threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
 
             except socket.timeout:
                 continue
@@ -237,8 +233,17 @@ class MessageService:
             raw_message = data.split(b"\n", 1)[0]
             msg = json.loads(raw_message.decode("utf-8"))
 
-            if msg.get("type") not in ("chat", "file", "share_list", "share_get", "share_notify",
-                                       "group_msg", "group_sync", "cgroup_msg", "cgroup_sync"):
+            if msg.get("type") not in (
+                "chat",
+                "file",
+                "share_list",
+                "share_get",
+                "share_notify",
+                "group_msg",
+                "group_sync",
+                "cgroup_msg",
+                "cgroup_sync",
+            ):
                 return
 
             if msg.get("to") != self.username:
@@ -261,7 +266,7 @@ class MessageService:
                 if self.on_cgroup is not None:
                     self.on_cgroup(msg)
                 return
-                        
+
             if msg.get("type") in ("group_msg", "group_sync"):
                 accepted = True
                 try:
@@ -294,17 +299,10 @@ class MessageService:
                 except OSError:
                     pass
 
-                print(
-                    f"[CHAT] Message received from {sender}: {message}"
-                )
+                print(f"[CHAT] Message received from {sender}: {message}")
                 self.on_message(sender, message, uid)
 
-        except (
-            OSError,
-            ValueError,
-            UnicodeDecodeError,
-            TypeError
-        ) as e:
+        except (OSError, ValueError, UnicodeDecodeError, TypeError) as e:
             print("[CHAT] Receive error:", e)
 
         finally:
@@ -323,10 +321,7 @@ class MessageService:
         """Returns 'ok', 'rejected' (someone else owns that port),
         'refused' (nobody listening) or 'error'."""
         try:
-            with socket.create_connection(
-                (ip, port),
-                timeout=2
-            ) as sock:
+            with socket.create_connection((ip, port), timeout=2) as sock:
                 sock.sendall(payload)
                 sock.settimeout(3)
                 reply = sock.recv(16).strip()
@@ -350,18 +345,22 @@ class MessageService:
 
         uid = uuid.uuid4().hex
 
-        payload = json.dumps({
-            "type": "chat",
-            "id": uid,
-            "from": self.username,
-            "to": receiver,
-            "text": message,
-        }).encode("utf-8") + b"\n"
+        payload = (
+            json.dumps(
+                {
+                    "type": "chat",
+                    "id": uid,
+                    "from": self.username,
+                    "to": receiver,
+                    "text": message,
+                }
+            ).encode("utf-8")
+            + b"\n"
+        )
 
         # Try the advertised port first, then the other ports of the range
         ports = [port] + [
-            p for p in range(CHAT_PORT, CHAT_PORT + PORT_TRIES)
-            if p != port
+            p for p in range(CHAT_PORT, CHAT_PORT + PORT_TRIES) if p != port
         ]
 
         for p in ports:
@@ -391,8 +390,7 @@ class MessageService:
         payload = json.dumps(data).encode("utf-8") + b"\n"
 
         ports = [port] + [
-            p for p in range(CHAT_PORT, CHAT_PORT + PORT_TRIES)
-            if p != port
+            p for p in range(CHAT_PORT, CHAT_PORT + PORT_TRIES) if p != port
         ]
 
         for p in ports:
@@ -415,12 +413,9 @@ class MessageService:
 
         ip, port = peer
         ports = [port] + [
-            p for p in range(CHAT_PORT, CHAT_PORT + PORT_TRIES)
-            if p != port
+            p for p in range(CHAT_PORT, CHAT_PORT + PORT_TRIES) if p != port
         ]
-        return filetransfer.send_file(
-            ip, ports, self.username, receiver, path, tracker
-        )
+        return filetransfer.send_file(ip, ports, self.username, receiver, path, tracker)
 
     def stop(self):
         self.running = False
@@ -439,9 +434,11 @@ class MessageService:
 def create_tray_image():
     """Tray icon made from logo.png (a plain circle if the file is missing)."""
     try:
-        return Image.open(style.resource_path("logo.png")).convert(
-            "RGBA"
-        ).resize((64, 64), Image.LANCZOS)
+        return (
+            Image.open(style.resource_path("logo.png"))
+            .convert("RGBA")
+            .resize((64, 64), Image.LANCZOS)
+        )
     except Exception:
         img = Image.new("RGB", (64, 64), "#2563eb")
         draw = ImageDraw.Draw(img)
@@ -456,19 +453,10 @@ def open_screen(screen_title):
     screen.configure(bg=style.BG)
 
     tk.Label(
-        screen,
-        text=screen_title,
-        font=style.TITLE_FONT,
-        bg=style.BG,
-        fg=style.WHITE
+        screen, text=screen_title, font=style.TITLE_FONT, bg=style.BG, fg=style.WHITE
     ).pack(pady=30)
 
-    style.make_button(
-        screen,
-        "Close",
-        screen.destroy,
-        kind="primary"
-    ).pack(pady=10)
+    style.make_button(screen, "Close", screen.destroy, kind="primary").pack(pady=10)
 
 
 def open_received_files():
@@ -495,7 +483,7 @@ def day_label(day):
         return "Today"
     if delta == 1:
         return "Yesterday"
-    return day.strftime("%A, %d %b %Y")          # Monday, 09 Nov 2026
+    return day.strftime("%A, %d %b %Y")  # Monday, 09 Nov 2026
 
 
 FILE_LINE = re.compile(r"^📎 (.+) \([^()]*\)$")
@@ -514,7 +502,7 @@ def file_message_path(text):
 
     for prefix in ("Saved to: ", "Sent from: "):
         if lines[1].startswith(prefix):
-            return os.path.join(lines[1][len(prefix):], match.group(1))
+            return os.path.join(lines[1][len(prefix) :], match.group(1))
     return None
 
 
@@ -530,22 +518,19 @@ class ChatView(tk.Frame):
         super().__init__(parent, bg=style.BG)
         self.font_size = font_size
         self._width = 600
-        self._bubbles = []          # (text_label, time_label)
+        self._bubbles = []  # (text_label, time_label)
         self._copy_text = ""
-        self._last_day = None       # day of the last message shown
-        self._separators = []       # (label, day) of the day headings
+        self._last_day = None  # day of the last message shown
+        self._separators = []  # (label, day) of the day headings
 
         self.canvas = tk.Canvas(self, bg=style.BG, highlightthickness=0, bd=0)
-        self.scroll = ttk.Scrollbar(self, orient="vertical",
-                                    command=self.canvas.yview)
+        self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self.scroll.set)
         self.scroll.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
 
         self.inner = tk.Frame(self.canvas, bg=style.BG)
-        self._window = self.canvas.create_window(
-            (0, 0), window=self.inner, anchor="nw"
-        )
+        self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
 
         self.inner.bind("<Configure>", self._on_inner_resize)
         self.canvas.bind("<Configure>", self._on_canvas_resize)
@@ -654,7 +639,7 @@ class ChatView(tk.Frame):
                     label.config(text=text)
             except tk.TclError:
                 pass
-    
+
     def add_notice(self, text, day=None):
         """Centered small line for system messages (added / removed / left)."""
         if day is not None and day != self._last_day:
@@ -664,10 +649,11 @@ class ChatView(tk.Frame):
 
         row = tk.Frame(self.inner, bg=style.BG)
         row.pack(fill="x", pady=(0, 10))
-        tk.Label(row, text=text, bg=style.BG, fg=style.MUTED,
-                 font=(style.FONT, 9)).pack()
+        tk.Label(
+            row, text=text, bg=style.BG, fg=style.MUTED, font=(style.FONT, 9)
+        ).pack()
         self.after_idle(self.scroll_to_end)
-    
+
     def add_message(self, text, time_text, is_me, day=None, actions=None):
         """day: date of the message (a heading is added when the day
         changes).  actions: [(label, function)] shown under the text."""
@@ -761,21 +747,28 @@ class TransferWindow:
         self.top.resizable(False, False)
         style.center_window(self.top, 420, 170)
 
-        tk.Label(self.top, text=title, font=style.ui_font(11, True),
-                 bg=style.BG, fg=style.WHITE).pack(
-                     anchor="w", padx=18, pady=(14, 0))
-        tk.Label(self.top, text=f"{name}  ({filetransfer.human_size(total)})",
-                 bg=style.BG, fg=style.MUTED).pack(anchor="w", padx=18)
+        tk.Label(
+            self.top,
+            text=title,
+            font=style.ui_font(11, True),
+            bg=style.BG,
+            fg=style.WHITE,
+        ).pack(anchor="w", padx=18, pady=(14, 0))
+        tk.Label(
+            self.top,
+            text=f"{name}  ({filetransfer.human_size(total)})",
+            bg=style.BG,
+            fg=style.MUTED,
+        ).pack(anchor="w", padx=18)
 
         self.bar = ttk.Progressbar(self.top, maximum=100, length=380)
         self.bar.pack(padx=18, pady=(12, 4))
-        self.info = tk.Label(self.top, text="Starting...", bg=style.BG,
-                             fg=style.MUTED)
+        self.info = tk.Label(self.top, text="Starting...", bg=style.BG, fg=style.MUTED)
         self.info.pack(anchor="w", padx=18)
 
-        style.make_button(self.top, "Cancel", self._cancel.set,
-                          kind="secondary", width=10).pack(
-                              side="right", padx=18, pady=10)
+        style.make_button(
+            self.top, "Cancel", self._cancel.set, kind="secondary", width=10
+        ).pack(side="right", padx=18, pady=10)
         self.top.protocol("WM_DELETE_WINDOW", self._cancel.set)
 
     @property
@@ -793,7 +786,8 @@ class TransferWindow:
                 self.bar["value"] = percent
                 self.info.config(
                     text=f"{percent}%   {filetransfer.human_size(done)} of "
-                         f"{filetransfer.human_size(self._total)}")
+                    f"{filetransfer.human_size(self._total)}"
+                )
             except tk.TclError:
                 pass
 
@@ -819,6 +813,7 @@ def show_image_preview(parent, sender, path):
     """'Show previews of incoming images': a window with the picture."""
     try:
         from PIL import ImageTk
+
         picture = Image.open(path)
         picture.thumbnail((480, 360))
         photo = ImageTk.PhotoImage(picture)
@@ -830,28 +825,38 @@ def show_image_preview(parent, sender, path):
     top.title(f"Image from {sender}")
     top.configure(bg=style.BG)
 
-    tk.Label(top, text=f"{sender} sent you  {os.path.basename(path)}",
-             font=style.ui_font(10, True), bg=style.BG,
-             fg=style.WHITE).pack(padx=16, pady=(12, 6))
+    tk.Label(
+        top,
+        text=f"{sender} sent you  {os.path.basename(path)}",
+        font=style.ui_font(10, True),
+        bg=style.BG,
+        fg=style.WHITE,
+    ).pack(padx=16, pady=(12, 6))
 
     label = tk.Label(top, image=photo, bg=style.BG, cursor="hand2")
-    label.image = photo                       # keep a reference
+    label.image = photo  # keep a reference
     label.pack(padx=16, pady=4)
     label.bind("<Button-1>", lambda e: filestore.open_file(path))
 
     buttons = tk.Frame(top, bg=style.BG)
     buttons.pack(fill="x", padx=16, pady=12)
-    style.make_button(buttons, "Close", top.destroy, kind="secondary",
-                      width=10).pack(side="right", padx=4)
+    style.make_button(buttons, "Close", top.destroy, kind="secondary", width=10).pack(
+        side="right", padx=4
+    )
     style.make_button(
-        buttons, "Show folder",
+        buttons,
+        "Show folder",
         lambda: filestore.open_folder(os.path.dirname(path)),
-        kind="secondary", width=12).pack(side="right", padx=4)
-    style.make_button(buttons, "Open", lambda: filestore.open_file(path),
-                      kind="primary", width=10).pack(side="right", padx=4)
+        kind="secondary",
+        width=12,
+    ).pack(side="right", padx=4)
+    style.make_button(
+        buttons, "Open", lambda: filestore.open_file(path), kind="primary", width=10
+    ).pack(side="right", padx=4)
 
     top.lift()
     return top
+
 
 class ToolTip:
     """Small label that appears when the mouse rests on a widget."""
@@ -887,8 +892,13 @@ class ToolTip:
             self.tip.wm_overrideredirect(True)
             self.tip.attributes("-topmost", True)
             tk.Label(
-                self.tip, text=self.text, bg="#1f2937", fg="#ffffff",
-                font=(style.FONT, 9), padx=9, pady=4
+                self.tip,
+                text=self.text,
+                bg="#1f2937",
+                fg="#ffffff",
+                font=(style.FONT, 9),
+                padx=9,
+                pady=4,
             ).pack()
             self.tip.update_idletasks()
             self.tip.wm_geometry(f"+{x - self.tip.winfo_width() // 2}+{y}")
@@ -904,24 +914,17 @@ class ToolTip:
                 pass
             self.tip = None
 
+
 def home_page(user_email):
 
     user_settings = settings.load_settings(user_email)
 
     state = {
         "theme_mode": user_settings.get("theme", "Auto"),
-        "inactive_on_minimize": bool(
-            user_settings.get("inactive_on_minimize", 1)
-        ),
-        "inactive_minutes": int(
-            user_settings.get("inactive_minutes", 5) or 5
-        ),
-        "hide_offline_users": bool(
-            user_settings.get("hide_offline_users", 0)
-        ),
-        "hide_away_users": bool(
-            user_settings.get("hide_away_users", 0)
-        ),
+        "inactive_on_minimize": bool(user_settings.get("inactive_on_minimize", 1)),
+        "inactive_minutes": int(user_settings.get("inactive_minutes", 5) or 5),
+        "hide_offline_users": bool(user_settings.get("hide_offline_users", 0)),
+        "hide_away_users": bool(user_settings.get("hide_away_users", 0)),
         # Set from the tray menu: None = automatic (Available), or
         # "Busy" / "Away" = kept until the user picks another one
         "manual_status": None,
@@ -930,12 +933,8 @@ def home_page(user_email):
         "display_recent_messages": bool(
             user_settings.get("display_recent_messages", 1)
         ),
-        "hide_date_in_timestamp": bool(
-            user_settings.get("hide_date_in_timestamp", 1)
-        ),
-        "incoming_behavior": user_settings.get(
-            "incoming_behavior", "foreground"
-        ),
+        "hide_date_in_timestamp": bool(user_settings.get("hide_date_in_timestamp", 1)),
+        "incoming_behavior": user_settings.get("incoming_behavior", "foreground"),
         "keep_focus": bool(user_settings.get("keep_focus", 0)),
         "spell_check": bool(user_settings.get("spell_check", 1)),
         "font_size": user_settings.get("font_size", "Large"),
@@ -943,21 +942,15 @@ def home_page(user_email):
         "quick_messages": settings.get_quick_messages(user_settings),
         # ---- Sound Events tab ----
         "sound_enabled": bool(user_settings.get("sound_enabled", 1)),
-        "sound_incoming_message": bool(
-            user_settings.get("sound_incoming_message", 1)
-        ),
+        "sound_incoming_message": bool(user_settings.get("sound_incoming_message", 1)),
         "sound_broadcast": bool(user_settings.get("sound_broadcast", 1)),
         "sound_when": user_settings.get("sound_when", "background"),
         "sound_tune": user_settings.get("sound_tune", "Classic Bell"),
         "repeat_sound": bool(user_settings.get("repeat_sound", 0)),
         "repeat_seconds": int(user_settings.get("repeat_seconds", 5) or 5),
         "sound_user_online": bool(user_settings.get("sound_user_online", 0)),
-        "sound_incoming_file": bool(
-            user_settings.get("sound_incoming_file", 1)
-        ),
-        "sound_incoming_call": bool(
-            user_settings.get("sound_incoming_call", 1)
-        ),
+        "sound_incoming_file": bool(user_settings.get("sound_incoming_file", 1)),
+        "sound_incoming_call": bool(user_settings.get("sound_incoming_call", 1)),
     }
 
     style.set_theme(state["theme_mode"])
@@ -969,12 +962,12 @@ def home_page(user_email):
     style.set_app_icon(win)
     style.center_window(win)
     style.setup_ttk(win)
-    
+
     create_chat_table()
     sharedfiles.init(DB_NAME)
     groupchat.init(DB_NAME)
     customgroups.init(DB_NAME)
-        
+
     conn = sqlite3.connect(DB_NAME)
     try:
         cursor = conn.cursor()
@@ -984,17 +977,15 @@ def home_page(user_email):
             FROM register
             WHERE email = ?
             """,
-            (user_email,)
+            (user_email,),
         )
         logged_in_user = cursor.fetchone()
-        cursor.close()      # a half-read SELECT would keep the database locked
+        cursor.close()  # a half-read SELECT would keep the database locked
     finally:
         conn.close()
 
     if logged_in_user:
-        local_username = " ".join(
-            part for part in logged_in_user if part
-        ).strip()
+        local_username = " ".join(part for part in logged_in_user if part).strip()
     else:
         local_username = user_email
 
@@ -1017,12 +1008,12 @@ def home_page(user_email):
         registered_usernames = []
 
     registered_usernames = [
-        name for name in registered_usernames
-        if name != local_username
+        name for name in registered_usernames if name != local_username
     ]
 
     known_users = {}
-    unread = {}          # username -> number of unread messages
+    unread = {}  # username -> number of unread messages
+    expanded_groups = set()  # jin groups ki member list khuli hai
 
     active_chat = {
         "username": None,
@@ -1055,14 +1046,10 @@ def home_page(user_email):
         text="Select a user to start a conversation",
         font=style.ui_font(12),
         bg=style.BG,
-        fg=style.MUTED
+        fg=style.MUTED,
     ).pack(expand=True)
 
-    users_frame = tk.Frame(
-        main_frame,
-        bg=style.CARD,
-        width=220
-    )
+    users_frame = tk.Frame(main_frame, bg=style.CARD, width=220)
     users_frame.pack(side="left", fill="y", before=content_frame)
     users_frame.pack_propagate(False)
 
@@ -1090,16 +1077,17 @@ def home_page(user_email):
             return datetime.now()
         try:
             # SQLite CURRENT_TIMESTAMP is stored in UTC
-            return datetime.strptime(
-                str(ts)[:19], "%Y-%m-%d %H:%M:%S"
-            ).replace(tzinfo=timezone.utc).astimezone()
+            return (
+                datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S")
+                .replace(tzinfo=timezone.utc)
+                .astimezone()
+            )
         except ValueError:
             return datetime.now()
 
     def format_timestamp(ts=None):
         """Time stamp text. Respects 'Do not show date in time stamp'."""
-        fmt = "%I:%M %p" if state["hide_date_in_timestamp"] \
-            else "%d-%m-%Y %I:%M %p"
+        fmt = "%I:%M %p" if state["hide_date_in_timestamp"] else "%d-%m-%Y %I:%M %p"
         return local_time(ts).strftime(fmt)
 
     def apply_chat_fonts():
@@ -1131,13 +1119,18 @@ def home_page(user_email):
         if path:
             actions = [
                 ("Open file", lambda p=path: open_saved_file(p)),
-                ("Show folder",
-                 lambda p=path: filestore.open_folder(os.path.dirname(p))),
+                (
+                    "Show folder",
+                    lambda p=path: filestore.open_folder(os.path.dirname(p)),
+                ),
             ]
 
         conv.add_message(
-            message, format_timestamp(ts), is_me,
-            day=local_time(ts).date(), actions=actions
+            message,
+            format_timestamp(ts),
+            is_me,
+            day=local_time(ts).date(),
+            actions=actions,
         )
 
     def open_saved_file(path):
@@ -1146,7 +1139,7 @@ def home_page(user_email):
                 "File not found",
                 f"This file is no longer there:\n{path}\n\n"
                 "It was moved or deleted after it was saved.",
-                parent=win
+                parent=win,
             )
             return
         filestore.open_file(path)
@@ -1162,12 +1155,11 @@ def home_page(user_email):
                 return
             text = box.get("1.0", "end-1c")
             for m in WORD_RE.finditer(text):
-                if m.end() == len(text):      # word still being typed
+                if m.end() == len(text):  # word still being typed
                     continue
                 word = m.group().strip("'").lower()
                 if len(word) > 2 and word in _SPELL.unknown([word]):
-                    box.tag_add("misspelled",
-                                f"1.0+{m.start()}c", f"1.0+{m.end()}c")
+                    box.tag_add("misspelled", f"1.0+{m.start()}c", f"1.0+{m.end()}c")
         except tk.TclError:
             pass
 
@@ -1185,7 +1177,7 @@ def home_page(user_email):
     # ------------------------------------------------------------------
     # Sound events (Settings -> Sound Events)
     # ------------------------------------------------------------------
-    repeat_jobs = {}                 # sender -> pending "repeat sound" timer
+    repeat_jobs = {}  # sender -> pending "repeat sound" timer
     app_started = time.monotonic()
 
     SOUND_KEYS = {
@@ -1308,16 +1300,11 @@ def home_page(user_email):
             text=f"💬  {peer_username}",
             font=style.HEADING_FONT,
             bg=style.CARD,
-            fg=style.WHITE
+            fg=style.WHITE,
         ).pack(side="left", padx=15, pady=15)
 
         conversation = ChatView(content_frame, font_px())
-        conversation.pack(
-            fill="both",
-            expand=True,
-            padx=10,
-            pady=(10, 4)
-        )
+        conversation.pack(fill="both", expand=True, padx=10, pady=(10, 4))
 
         active_chat["conversation"] = conversation
 
@@ -1338,8 +1325,9 @@ def home_page(user_email):
             print("[DATABASE] History error:", e)
 
         bottom_frame = tk.Frame(content_frame, bg=style.CARD)
-        bottom_frame.pack(side="bottom", fill="x", padx=10, pady=10,
-                          before=conversation)
+        bottom_frame.pack(
+            side="bottom", fill="x", padx=10, pady=10, before=conversation
+        )
 
         message_input = tk.Text(
             bottom_frame,
@@ -1355,26 +1343,17 @@ def home_page(user_email):
             pady=8,
             highlightthickness=1,
             highlightbackground=style.BORDER,
-            highlightcolor=style.ACCENT
+            highlightcolor=style.ACCENT,
         )
-        message_input.pack(
-            side="left",
-            fill="x",
-            expand=True,
-            padx=8,
-            pady=8
-        )
-        message_input.tag_config("misspelled", foreground=style.RED,
-                                 underline=True)
+        message_input.pack(side="left", fill="x", expand=True, padx=8, pady=8)
+        message_input.tag_config("misspelled", foreground=style.RED, underline=True)
 
         active_chat["input"] = message_input
         apply_chat_fonts()
 
         def send_message(text=None):
             from_box = text is None
-            message = (
-                message_input.get("1.0", "end-1c") if from_box else text
-            ).strip()
+            message = (message_input.get("1.0", "end-1c") if from_box else text).strip()
 
             if not message:
                 return
@@ -1386,16 +1365,11 @@ def home_page(user_email):
 
             if message_service is None:
                 messagebox.showerror(
-                    "Chat Error",
-                    "Message service is not running.",
-                    parent=win
+                    "Chat Error", "Message service is not running.", parent=win
                 )
                 return
 
-            success = message_service.send(
-                receiver,
-                message
-            )
+            success = message_service.send(receiver, message)
 
             if not success:
                 messagebox.showerror(
@@ -1403,23 +1377,14 @@ def home_page(user_email):
                     "Could not send the message.\n\n"
                     "Please check that the other computer is online "
                     "and connected to the same LAN.",
-                    parent=win
+                    parent=win,
                 )
                 return
 
             try:
-                save_message(
-                    local_username,
-                    receiver,
-                    message,
-                    success
-                )
+                save_message(local_username, receiver, message, success)
             except sqlite3.Error as e:
-                messagebox.showerror(
-                    "Database Error",
-                    str(e),
-                    parent=win
-                )
+                messagebox.showerror("Database Error", str(e), parent=win)
                 return
 
             append_message(local_username, message)
@@ -1428,12 +1393,9 @@ def home_page(user_email):
                 message_input.delete("1.0", "end")
                 check_spelling()
 
-        style.make_button(
-            bottom_frame,
-            "Send",
-            send_message,
-            kind="primary"
-        ).pack(side="right", padx=8, pady=8)
+        style.make_button(bottom_frame, "Send", send_message, kind="primary").pack(
+            side="right", padx=8, pady=8
+        )
 
         # ---- Quick Messages (one click = send) ----
         quick_btn = tk.Menubutton(
@@ -1445,19 +1407,17 @@ def home_page(user_email):
             activebackground=style.CARD,
             activeforeground=style.ACCENT,
             relief="flat",
-            cursor="hand2"
+            cursor="hand2",
         )
 
         def fill_quick_menu():
             quick_menu.delete(0, "end")
             items = state["quick_messages"]
             if not items:
-                quick_menu.add_command(label="(no quick messages)",
-                                       state="disabled")
+                quick_menu.add_command(label="(no quick messages)", state="disabled")
             for item in items:
                 quick_menu.add_command(
-                    label=item,
-                    command=lambda t=item: send_message(t)
+                    label=item, command=lambda t=item: send_message(t)
                 )
 
         quick_menu = tk.Menu(quick_btn, tearoff=0, postcommand=fill_quick_menu)
@@ -1475,7 +1435,7 @@ def home_page(user_email):
             relief="flat",
             bd=0,
             cursor="hand2",
-            command=attach_files
+            command=attach_files,
         )
         attach_btn.pack(side="right", padx=4)
         style.hover_text(attach_btn)
@@ -1487,14 +1447,14 @@ def home_page(user_email):
 
             if state["enter_to_send"]:
                 if shift:
-                    return None          # Shift+Enter = new line
+                    return None  # Shift+Enter = new line
                 send_message()
                 return "break"
 
-            if ctrl:                     # Enter off: Ctrl+Enter sends
+            if ctrl:  # Enter off: Ctrl+Enter sends
                 send_message()
                 return "break"
-            return None                  # plain Enter = new line
+            return None  # plain Enter = new line
 
         message_input.bind("<Return>", handle_enter)
         message_input.bind("<KeyRelease>", check_spelling)
@@ -1526,13 +1486,21 @@ def home_page(user_email):
         pop.configure(bg=style.BG)
         style.center_window(pop, 400, 240)
 
-        tk.Label(pop, text=sender, font=style.ui_font(13, True),
-                 bg=style.BG, fg=style.ACCENT).pack(anchor="w", padx=15, pady=(12, 0))
-        tk.Label(pop, text=format_timestamp(), bg=style.BG,
-                 fg=style.MUTED).pack(anchor="w", padx=15)
-        tk.Label(pop, text=message, wraplength=360, justify="left",
-                 font=(style.FONT, font_px()), bg=style.BG,
-                 fg=style.WHITE).pack(anchor="w", padx=15, pady=10)
+        tk.Label(
+            pop, text=sender, font=style.ui_font(13, True), bg=style.BG, fg=style.ACCENT
+        ).pack(anchor="w", padx=15, pady=(12, 0))
+        tk.Label(pop, text=format_timestamp(), bg=style.BG, fg=style.MUTED).pack(
+            anchor="w", padx=15
+        )
+        tk.Label(
+            pop,
+            text=message,
+            wraplength=360,
+            justify="left",
+            font=(style.FONT, font_px()),
+            bg=style.BG,
+            fg=style.WHITE,
+        ).pack(anchor="w", padx=15, pady=10)
 
         def close():
             stop_repeat(sender)
@@ -1547,10 +1515,12 @@ def home_page(user_email):
 
         btns = tk.Frame(pop, bg=style.BG)
         btns.pack(side="bottom", fill="x", padx=15, pady=12)
-        style.make_button(btns, "Reply", reply, kind="primary", width=10
-                          ).pack(side="right", padx=5)
-        style.make_button(btns, "Close", close, kind="secondary",
-                          width=10).pack(side="right", padx=5)
+        style.make_button(btns, "Reply", reply, kind="primary", width=10).pack(
+            side="right", padx=5
+        )
+        style.make_button(btns, "Close", close, kind="secondary", width=10).pack(
+            side="right", padx=5
+        )
 
         # "Minimize incoming messages to taskbar" / "foreground"
         if state["incoming_behavior"] == "taskbar":
@@ -1638,23 +1608,34 @@ def home_page(user_email):
             pop.configure(bg=style.BG)
             style.center_window(pop, 420, 210)
 
-            tk.Label(pop, text=f"{sender} wants to send you a file",
-                     font=style.ui_font(12, True), bg=style.BG,
-                     fg=style.WHITE).pack(anchor="w", padx=18, pady=(16, 6))
-            tk.Label(pop, text=name, font=style.ui_font(11), bg=style.BG,
-                     fg=style.ACCENT, wraplength=380,
-                     justify="left").pack(anchor="w", padx=18)
-            tk.Label(pop, text=filetransfer.human_size(size), bg=style.BG,
-                     fg=style.MUTED).pack(anchor="w", padx=18, pady=(2, 0))
+            tk.Label(
+                pop,
+                text=f"{sender} wants to send you a file",
+                font=style.ui_font(12, True),
+                bg=style.BG,
+                fg=style.WHITE,
+            ).pack(anchor="w", padx=18, pady=(16, 6))
+            tk.Label(
+                pop,
+                text=name,
+                font=style.ui_font(11),
+                bg=style.BG,
+                fg=style.ACCENT,
+                wraplength=380,
+                justify="left",
+            ).pack(anchor="w", padx=18)
+            tk.Label(
+                pop, text=filetransfer.human_size(size), bg=style.BG, fg=style.MUTED
+            ).pack(anchor="w", padx=18, pady=(2, 0))
 
             buttons = tk.Frame(pop, bg=style.BG)
             buttons.pack(side="bottom", fill="x", padx=18, pady=14)
-            style.make_button(buttons, "Decline", lambda: finish(False),
-                              kind="secondary", width=10
-                              ).pack(side="right", padx=4)
-            style.make_button(buttons, "Accept", lambda: finish(True),
-                              kind="primary", width=10
-                              ).pack(side="right", padx=4)
+            style.make_button(
+                buttons, "Decline", lambda: finish(False), kind="secondary", width=10
+            ).pack(side="right", padx=4)
+            style.make_button(
+                buttons, "Accept", lambda: finish(True), kind="primary", width=10
+            ).pack(side="right", padx=4)
 
             pop.protocol("WM_DELETE_WINDOW", lambda: finish(False))
             pop.after(filetransfer.ASK_TIMEOUT * 1000, lambda: finish(False))
@@ -1664,7 +1645,7 @@ def home_page(user_email):
 
         run_in_main(build)
         answered.wait(filetransfer.ASK_TIMEOUT + 5)
-        finish(False)                        # no answer = decline
+        finish(False)  # no answer = decline
         return result["ok"]
 
     def handle_incoming_file(conn, header, leftover):
@@ -1679,14 +1660,13 @@ def home_page(user_email):
 
         def resolve(sender, name, create):
             return filestore.resolve(
-                cfg, local_username, sender, name,
-                stamp=stamp, create=create
+                cfg, local_username, sender, name, stamp=stamp, create=create
             )
 
         def begin(sender, name, size):
-            return run_in_main(lambda: TransferWindow(
-                win, f"Receiving from {sender}", name, size
-            ))
+            return run_in_main(
+                lambda: TransferWindow(win, f"Receiving from {sender}", name, size)
+            )
 
         saved = filetransfer.receive_file(
             conn, header, leftover, decide, resolve, begin
@@ -1695,22 +1675,22 @@ def home_page(user_email):
         if not saved:
             return
 
-        print(f"[FILE] Received {saved['name']} from {saved['sender']} "
-              f"-> {saved['path']}")
+        print(
+            f"[FILE] Received {saved['name']} from {saved['sender']} "
+            f"-> {saved['path']}"
+        )
 
         text = (
             f"📎 {saved['name']} ({filetransfer.human_size(saved['size'])})"
             f"\nSaved to: {os.path.dirname(saved['path'])}"
         )
-        on_incoming_message(
-            saved["sender"], text, saved["id"] or None, kind="file"
-        )
+        on_incoming_message(saved["sender"], text, saved["id"] or None, kind="file")
 
         if filestore.is_image(saved["name"]) and filestore.wants_preview(cfg):
             try:
-                win.after(0, lambda: show_image_preview(
-                    win, saved["sender"], saved["path"]
-                ))
+                win.after(
+                    0, lambda: show_image_preview(win, saved["sender"], saved["path"])
+                )
             except (tk.TclError, RuntimeError):
                 pass
 
@@ -1726,12 +1706,10 @@ def home_page(user_email):
                 problems.append(f"{name}: cannot read the file ({e})")
                 continue
 
-            tracker = run_in_main(lambda: TransferWindow(
-                win, f"Sending to {receiver}", name, size
-            ))
-            status, detail, uid = message_service.send_file(
-                receiver, path, tracker
+            tracker = run_in_main(
+                lambda: TransferWindow(win, f"Sending to {receiver}", name, size)
             )
+            status, detail, uid = message_service.send_file(receiver, path, tracker)
             if tracker is not None:
                 tracker.close()
 
@@ -1762,15 +1740,18 @@ def home_page(user_email):
             reasons = {
                 "declined": f"{receiver} declined the file.",
                 "skipped": f"{receiver} already has a file with this name "
-                           "(their setting skips existing files).",
+                "(their setting skips existing files).",
             }
             problems.append(f"{name}: {reasons.get(status, detail)}")
 
         if problems:
             try:
-                win.after(0, lambda: messagebox.showwarning(
-                    "File Transfer", "\n".join(problems), parent=win
-                ))
+                win.after(
+                    0,
+                    lambda: messagebox.showwarning(
+                        "File Transfer", "\n".join(problems), parent=win
+                    ),
+                )
             except (tk.TclError, RuntimeError):
                 pass
 
@@ -1781,8 +1762,9 @@ def home_page(user_email):
             return
 
         if message_service is None:
-            messagebox.showerror("File Transfer",
-                                 "Message service is not running.", parent=win)
+            messagebox.showerror(
+                "File Transfer", "Message service is not running.", parent=win
+            )
             return
 
         if not find_peer(receiver):
@@ -1790,7 +1772,7 @@ def home_page(user_email):
                 "File Transfer",
                 f"{receiver} is offline.\n\nFiles can only be sent to users "
                 "who are online on the same LAN.",
-                parent=win
+                parent=win,
             )
             return
 
@@ -1800,24 +1782,15 @@ def home_page(user_email):
 
         if paths:
             threading.Thread(
-                target=send_files_worker,
-                args=(receiver, list(paths)),
-                daemon=True
+                target=send_files_worker, args=(receiver, list(paths)), daemon=True
             ).start()
 
     def on_incoming_message(sender, message, uid=None, kind="message"):
         play_sound = incoming_file_sound if kind == "file" else incoming_sound
-        print(
-            f"[HOME] Incoming message from {sender}: {message}"
-        )
+        print(f"[HOME] Incoming message from {sender}: {message}")
 
         try:
-            save_message(
-                sender,
-                local_username,
-                message,
-                uid
-            )
+            save_message(sender, local_username, message, uid)
         except sqlite3.Error as e:
             print("[DATABASE] Incoming save error:", e)
             return
@@ -1871,17 +1844,15 @@ def home_page(user_email):
                     return
 
                 group_win = groupchat.window_open()
-                
+
                 if result["kind"] == "removed":
                     if group_win:
                         group_win.close()
                     messagebox.showinfo(
-                        "Group",
-                        "You were removed from the General Group.",
-                        parent=win
+                        "Group", "You were removed from the General Group.", parent=win
                     )
                     return
-                
+
                 if result["kind"] == "sync":
                     if group_win:
                         group_win.on_members_changed()
@@ -1919,7 +1890,7 @@ def home_page(user_email):
                 message_service.send_json(name, obj) if message_service else False
             ),
             ChatView,
-            font_px()
+            font_px(),
         )
 
     def send_to_peer(name, obj):
@@ -1940,7 +1911,7 @@ def home_page(user_email):
             try:
                 if not win.winfo_exists():
                     return
-                
+
                 if result["kind"] == "removed":
                     group_win = customgroups.get_window(result["gid"])
                     if group_win:
@@ -1950,10 +1921,10 @@ def home_page(user_email):
                     messagebox.showinfo(
                         "Group",
                         f"You are no longer in the group '{result['name']}'.",
-                        parent=win
+                        parent=win,
                     )
                     return
-                
+
                 if result["kind"] == "sync":
                     render_users()
                     return
@@ -1985,20 +1956,116 @@ def home_page(user_email):
         unread.pop("cg:" + gid, None)
         render_users()
         customgroups.open_group_window(
-            win, local_username, gid, send_to_peer, ChatView, font_px(),
-            render_users
+            win, local_username, gid, send_to_peer, ChatView, font_px(), render_users
         )
 
     def create_group_clicked():
         customgroups.open_create_dialog(
-            win, local_username,
+            win,
+            local_username,
             lambda: list(known_users.keys()),
             send_to_peer,
-            open_custom_group
+            open_custom_group,
         )
 
+        # ---------- member nicknames (sirf is PC par) ----------
+
+    def nick_init():
+        c = sqlite3.connect(DB_NAME, timeout=30)
+        try:
+            c.execute("""CREATE TABLE IF NOT EXISTS group_nicknames (
+                         gid TEXT, member TEXT, nick TEXT,
+                         PRIMARY KEY (gid, member))""")
+            c.commit()
+        finally:
+            c.close()
+
+    def get_nick(gid, member):
+        try:
+            c = sqlite3.connect(DB_NAME, timeout=30)
+            row = c.execute(
+                "SELECT nick FROM group_nicknames WHERE gid=? AND member=?",
+                (gid, member),
+            ).fetchone()
+            c.close()
+            return row[0] if row else member
+        except sqlite3.Error:
+            return member
+
+    def set_nick(gid, member, nick):
+        c = sqlite3.connect(DB_NAME, timeout=30)
+        try:
+            c.execute(
+                "INSERT OR REPLACE INTO group_nicknames VALUES (?,?,?)",
+                (gid, member, nick),
+            )
+            c.commit()
+        finally:
+            c.close()
+
+    nick_init()
+
+    def rename_member(gid, member):
+        new = simpledialog.askstring(
+            "Edit name",
+            f"New name for {member}:",
+            initialvalue=get_nick(gid, member),
+            parent=win,
+        )
+        if new and new.strip():
+            set_nick(gid, member, new.strip())
+            render_users()
+
+    def group_members(gid):
+        group = customgroups.get_group(gid)  # (name, creator, members)
+        if not group:
+            return []
+        return [m for m in group[2] if m != local_username]
+
+    def remove_member(gid, member):
+        group = customgroups.get_group(gid)
+        if not group or group[1] != local_username:
+            messagebox.showinfo(
+                "Group",
+                "Sirf group ka creator members remove kar sakta hai.",
+                parent=win,
+            )
+            return
+        if not messagebox.askyesno(
+            "Remove member", f"Remove {member} from this group?", parent=win
+        ):
+            return
+        customgroups.remove_members(send_to_peer, local_username, gid, [member])
+        render_users()
+
+    def member_menu(event, gid, member):
+        group = customgroups.get_group(gid)
+        is_creator = bool(group) and group[1] == local_username
+
+        menu = tk.Menu(win, tearoff=0)
+        menu.add_command(label="💬  Message", command=lambda: open_user_chat(member))
+        menu.add_command(
+            label="✏  Edit name", command=lambda: rename_member(gid, member)
+        )
+        if is_creator:
+            menu.add_separator()
+            menu.add_command(
+                label="🗑  Remove from group", command=lambda: remove_member(gid, member)
+            )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def toggle_group(gid):
+        if gid in expanded_groups:
+            expanded_groups.discard(gid)
+        else:
+            expanded_groups.add(gid)
+        render_users()
+
     def add_custom_groups():
-        """Your own groups (shown under General Group)."""
+        """Apne groups. Click karne par members ki list khulti hai."""
         try:
             groups = customgroups.list_groups(local_username)
         except sqlite3.Error as e:
@@ -2007,37 +2074,123 @@ def home_page(user_email):
 
         for gid, name in groups:
             count = unread.get("cg:" + gid, 0)
+            opened = gid in expanded_groups
+
             row = tk.Frame(online_users_frame, bg=style.CARD)
             row.pack(fill="x", padx=10, pady=3)
 
-            icon = tk.Label(row, text="👥", bg=style.CARD, fg=style.ACCENT,
-                            font=PANEL_FONT, cursor="hand2")
+            icon = tk.Label(
+                row,
+                text="👥",
+                bg=style.CARD,
+                fg=style.ACCENT,
+                font=PANEL_FONT,
+                cursor="hand2",
+            )
             icon.pack(side="left", padx=(0, 7))
             label = tk.Label(
-                row, text=f"{name}  ({count})" if count else name,
-                font=PANEL_FONT, bg=style.CARD,
+                row,
+                text=f"{name}  ({count})" if count else name,
+                font=PANEL_FONT,
+                bg=style.CARD,
                 fg=style.ACCENT if count else style.WHITE,
-                cursor="hand2", anchor="w"
+                cursor="hand2",
+                anchor="w",
             )
             label.pack(side="left", fill="x", expand=True)
+            arrow = tk.Label(
+                row,
+                text="▲" if opened else "▼",
+                bg=style.CARD,
+                fg=style.MUTED,
+                font=style.ui_font(8),
+                cursor="hand2",
+            )
+            arrow.pack(side="right")
 
-            for widget in (row, icon, label):
-                widget.bind("<Button-1>",
-                            lambda e, g=gid: open_custom_group(g))
-        
+            for widget in (row, icon, label, arrow):
+                widget.bind("<Button-1>", lambda e, g=gid: toggle_group(g))
+
+            if not opened:
+                continue
+
+            # --- dropdown: group chat + members ---
+            drop = tk.Frame(online_users_frame, bg=style.CARD)
+            drop.pack(fill="x", padx=(28, 10), pady=(0, 4))
+
+            chat_item = tk.Label(
+                drop,
+                text="💬  Open group chat",
+                bg=style.CARD,
+                fg=style.ACCENT,
+                font=style.ui_font(10),
+                anchor="w",
+                cursor="hand2",
+            )
+            chat_item.pack(fill="x", pady=2)
+            chat_item.bind("<Button-1>", lambda e, g=gid: open_custom_group(g))
+
+            members = group_members(gid)
+            if not members:
+                tk.Label(
+                    drop,
+                    text="No members",
+                    bg=style.CARD,
+                    fg=style.MUTED,
+                    font=style.ui_font(10),
+                    anchor="w",
+                ).pack(fill="x", pady=2)
+            for member in members:
+                online = known_users.get(member, {}).get("status", "Offline")
+                m_row = tk.Frame(drop, bg=style.CARD)
+                m_row.pack(fill="x", pady=1)
+                tk.Label(
+                    m_row,
+                    text="●",
+                    bg=style.CARD,
+                    fg=STATUS_COLORS.get(online, STATUS_COLORS["Offline"]),
+                    font=style.ui_font(9),
+                ).pack(side="left", padx=(0, 6))
+                m_label = tk.Label(
+                    m_row,
+                    text=get_nick(gid, member),
+                    bg=style.CARD,
+                    fg=style.WHITE,
+                    font=style.ui_font(10),
+                    anchor="w",
+                    cursor="hand2",
+                )
+                m_label.pack(side="left", fill="x", expand=True)
+                # left click ya right click, dono par menu khulega
+                for w in (m_row, m_label):
+                    w.bind(
+                        "<Button-1>", lambda e, g=gid, m=member: member_menu(e, g, m)
+                    )
+                    w.bind(
+                        "<Button-3>", lambda e, g=gid, m=member: member_menu(e, g, m)
+                    )
+
     def add_group_row():
         """'Groups  +' heading, then 'General Group' pinned below it."""
         head = tk.Frame(online_users_frame, bg=style.CARD)
         head.pack(fill="x", padx=10, pady=(8, 2))
 
         tk.Label(
-            head, text="Groups", font=style.ui_font(10, True),
-            bg=style.CARD, fg=style.WHITE, anchor="w"
+            head,
+            text="Groups",
+            font=style.ui_font(10, True),
+            bg=style.CARD,
+            fg=style.WHITE,
+            anchor="w",
         ).pack(side="left")
 
         plus = tk.Label(
-            head, text="＋", font=style.ui_font(12, True),
-            bg=style.CARD, fg=style.ACCENT, cursor="hand2"
+            head,
+            text="＋",
+            font=style.ui_font(12, True),
+            bg=style.CARD,
+            fg=style.ACCENT,
+            cursor="hand2",
         )
         plus.pack(side="left", padx=(8, 0))
         plus.bind("<Button-1>", lambda e: create_group_clicked())
@@ -2049,20 +2202,25 @@ def home_page(user_email):
         row.pack(fill="x", padx=10, pady=(5, 2))
 
         icon = tk.Label(
-            row, text="👥", bg=style.CARD, fg=style.ACCENT,
-            font=PANEL_FONT, cursor="hand2"
+            row,
+            text="👥",
+            bg=style.CARD,
+            fg=style.ACCENT,
+            font=PANEL_FONT,
+            cursor="hand2",
         )
         icon.pack(side="left", padx=(0, 7))
 
         name_label = tk.Label(
             row,
-            text=f"{groupchat.GROUP_NAME}  ({count})" if count
-            else groupchat.GROUP_NAME,
+            text=(
+                f"{groupchat.GROUP_NAME}  ({count})" if count else groupchat.GROUP_NAME
+            ),
             font=PANEL_FONT,
             bg=style.CARD,
             fg=style.ACCENT if count else style.WHITE,
             cursor="hand2",
-            anchor="w"
+            anchor="w",
         )
         name_label.pack(side="left", fill="x", expand=True)
 
@@ -2082,20 +2240,14 @@ def home_page(user_email):
             font=style.ui_font(10, True),
             bg=style.CARD,
             fg=style.WHITE,
-            anchor="w"
+            anchor="w",
         ).pack(fill="x", padx=10, pady=(8, 4))
 
         visible_users = [
             user
             for user in known_users.values()
-            if not (
-                state["hide_offline_users"]
-                and user.get("status") == "Offline"
-            )
-            and not (
-                state["hide_away_users"]
-                and user.get("status") == "Inactive"
-            )
+            if not (state["hide_offline_users"] and user.get("status") == "Offline")
+            and not (state["hide_away_users"] and user.get("status") == "Inactive")
         ]
 
         if not visible_users:
@@ -2105,26 +2257,18 @@ def home_page(user_email):
                 font=style.ui_font(9, True),
                 bg=style.CARD,
                 fg=style.MUTED,
-                anchor="w"
+                anchor="w",
             ).pack(fill="x", padx=10, pady=5)
             return
 
-        status_order = {
-            "Online": 0,
-            "Busy": 1,
-            "Inactive": 2,
-            "Offline": 3
-        }
+        status_order = {"Online": 0, "Busy": 1, "Inactive": 2, "Offline": 3}
 
         sorted_users = sorted(
             visible_users,
             key=lambda user: (
-                status_order.get(
-                    user.get("status", "Offline"),
-                    3
-                ),
-                user["username"].lower()
-            )
+                status_order.get(user.get("status", "Offline"), 3),
+                user["username"].lower(),
+            ),
         )
 
         for user in sorted_users:
@@ -2138,12 +2282,9 @@ def home_page(user_email):
             tk.Label(
                 row,
                 text="●",
-                fg=STATUS_COLORS.get(
-                    status,
-                    STATUS_COLORS["Offline"]
-                ),
+                fg=STATUS_COLORS.get(status, STATUS_COLORS["Offline"]),
                 bg=style.CARD,
-                font=style.ui_font(11)
+                font=style.ui_font(11),
             ).pack(side="left", padx=(0, 7))
 
             name_label = tk.Label(
@@ -2153,14 +2294,13 @@ def home_page(user_email):
                 bg=style.CARD,
                 fg=style.ACCENT if count else style.WHITE,
                 cursor="hand2",
-                anchor="w"
+                anchor="w",
             )
             name_label.pack(side="left", fill="x", expand=True)
 
             for widget in (row, name_label):
                 widget.bind(
-                    "<Button-1>",
-                    lambda event, name=username: open_user_chat(name)
+                    "<Button-1>", lambda event, name=username: open_user_chat(name)
                 )
 
     def update_online_users(users):
@@ -2197,20 +2337,15 @@ def home_page(user_email):
                 win.after(
                     0,
                     lambda snapshot=users: (
-                        update_online_users(snapshot)
-                        if win.winfo_exists()
-                        else None
-                    )
+                        update_online_users(snapshot) if win.winfo_exists() else None
+                    ),
                 )
         except tk.TclError:
             pass
 
-    discovery = LANDiscovery(
-        username=local_username,
-        on_update=safe_update_users
-    )
+    discovery = LANDiscovery(username=local_username, on_update=safe_update_users)
     discovery.set_roster(registered_usernames)
-    
+
     sharedfiles.start_sync(local_username, discovery)
 
     def apply_network_config():
@@ -2222,8 +2357,10 @@ def home_page(user_email):
 
         setter = getattr(discovery, "set_broadcasts", None)
         if not callable(setter):
-            print("[NETWORK] discovery.py has no set_broadcasts() yet - "
-                  "the Network settings are saved but not used for discovery.")
+            print(
+                "[NETWORK] discovery.py has no set_broadcasts() yet - "
+                "the Network settings are saved but not used for discovery."
+            )
             return
         try:
             setter(targets, tag)
@@ -2238,7 +2375,7 @@ def home_page(user_email):
         find_peer=find_peer,
         on_file=handle_incoming_file,
         on_group=on_group_event,
-        on_cgroup=on_cgroup_event
+        on_cgroup=on_cgroup_event,
     )
 
     chat_started = message_service.start()
@@ -2248,7 +2385,7 @@ def home_page(user_email):
             "Chat Service Warning",
             f"Could not start the chat server on port {CHAT_PORT}.\n"
             "You may not receive incoming messages.",
-            parent=win
+            parent=win,
         )
 
     def mark_activity(event=None):
@@ -2256,7 +2393,7 @@ def home_page(user_email):
 
         last_activity = time.monotonic()
 
-        if state["manual_status"]:      # Busy / Away chosen by the user
+        if state["manual_status"]:  # Busy / Away chosen by the user
             return
 
         if discovery.status != "Online":
@@ -2271,7 +2408,7 @@ def home_page(user_email):
         except tk.TclError:
             return
 
-        if state["manual_status"]:      # the user chose Busy / Away
+        if state["manual_status"]:  # the user chose Busy / Away
             status_after_id = win.after(1000, check_status)
             return
 
@@ -2284,8 +2421,7 @@ def home_page(user_email):
 
             if (
                 state["inactive_on_minimize"]
-                and now - minimized_since
-                >= state["inactive_minutes"] * 60
+                and now - minimized_since >= state["inactive_minutes"] * 60
             ):
                 if discovery.status != "Inactive":
                     discovery.set_status("Inactive")
@@ -2319,32 +2455,15 @@ def home_page(user_email):
     def on_settings_saved(new):
         state.update(
             theme_mode=new["theme"],
-            inactive_on_minimize=bool(
-                new["inactive_on_minimize"]
-            ),
-            inactive_minutes=int(
-                new["inactive_minutes"]
-            ),
-            hide_offline_users=bool(
-                new["hide_offline_users"]
-            ),
-            hide_away_users=bool(
-                new.get(
-                    "hide_away_users",
-                    state["hide_away_users"]
-                )
-            ),
+            inactive_on_minimize=bool(new["inactive_on_minimize"]),
+            inactive_minutes=int(new["inactive_minutes"]),
+            hide_offline_users=bool(new["hide_offline_users"]),
+            hide_away_users=bool(new.get("hide_away_users", state["hide_away_users"])),
             # ---- Messaging tab ----
             message_mode=new.get("message_mode", state["message_mode"]),
-            display_recent_messages=bool(
-                new.get("display_recent_messages", 1)
-            ),
-            hide_date_in_timestamp=bool(
-                new.get("hide_date_in_timestamp", 1)
-            ),
-            incoming_behavior=new.get(
-                "incoming_behavior", state["incoming_behavior"]
-            ),
+            display_recent_messages=bool(new.get("display_recent_messages", 1)),
+            hide_date_in_timestamp=bool(new.get("hide_date_in_timestamp", 1)),
+            incoming_behavior=new.get("incoming_behavior", state["incoming_behavior"]),
             keep_focus=bool(new.get("keep_focus", 0)),
             spell_check=bool(new.get("spell_check", 1)),
             font_size=new.get("font_size", state["font_size"]),
@@ -2362,8 +2481,8 @@ def home_page(user_email):
             sound_incoming_call=bool(new.get("sound_incoming_call", 1)),
         )
 
-        apply_chat_fonts()      # font size changes live in the open chat
-        check_spelling()        # spell checking on/off live
+        apply_chat_fonts()  # font size changes live in the open chat
+        check_spelling()  # spell checking on/off live
         apply_network_config()  # new broadcasts / network tag take effect now
         render_users()
 
@@ -2376,7 +2495,7 @@ def home_page(user_email):
             messagebox.showerror(
                 "Received Files",
                 f"Could not open the incoming files folder:\n{target}",
-                parent=win
+                parent=win,
             )
 
     def open_settings_window():
@@ -2384,7 +2503,7 @@ def home_page(user_email):
             user_email=user_email,
             main_window=win,
             discovery=discovery,
-            on_save=on_settings_saved
+            on_save=on_settings_saved,
         )
 
     def choose_theme(new_mode):
@@ -2407,10 +2526,7 @@ def home_page(user_email):
 
         for name in style.THEME_NAMES:
             label = f"✔  {name}" if name == current else f"     {name}"
-            menu.add_command(
-                label=label,
-                command=lambda n=name: choose_theme(n)
-            )
+            menu.add_command(label=label, command=lambda n=name: choose_theme(n))
 
         try:
             x = theme_btn.winfo_rootx()
@@ -2452,7 +2568,7 @@ def home_page(user_email):
             win.unbind_all("<Motion>")
         except tk.TclError:
             pass
-        
+
         sharedfiles.stop_sync()
         stop_tray()
 
@@ -2517,8 +2633,7 @@ def home_page(user_email):
             elif people[name] == "Inactive":
                 label += "  (Away)"
             return pystray.MenuItem(
-                label,
-                lambda icon, item: start_conversation_from_tray(name)
+                label, lambda icon, item: start_conversation_from_tray(name)
             )
 
         return tuple(make(n) for n in sorted(people, key=str.lower))
@@ -2528,30 +2643,22 @@ def home_page(user_email):
             choice,
             lambda icon, item: win.after(0, lambda: apply_manual_status(choice)),
             checked=lambda item: tray_choice() == choice,
-            radio=True
+            radio=True,
         )
 
     def build_tray_menu():
         return pystray.Menu(
             pystray.MenuItem(
-                "Restore",
-                lambda icon, item: win.after(0, restore_window),
-                default=True
+                "Restore", lambda icon, item: win.after(0, restore_window), default=True
             ),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "Start Conversation",
-                pystray.Menu(tray_user_items)
-            ),
+            pystray.MenuItem("Start Conversation", pystray.Menu(tray_user_items)),
             pystray.Menu.SEPARATOR,
             tray_status_item("Available"),
             tray_status_item("Busy"),
             tray_status_item("Away"),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "Exit",
-                lambda icon, item: win.after(0, exit_app)
-            )
+            pystray.MenuItem("Exit", lambda icon, item: win.after(0, exit_app)),
         )
 
     def hide_to_tray():
@@ -2564,7 +2671,7 @@ def home_page(user_email):
                 "Nexo Lan Messenger",
                 create_tray_image(),
                 "Nexo Lan Messenger",
-                build_tray_menu()
+                build_tray_menu(),
             )
 
             tray_icon.run_detached()
@@ -2574,23 +2681,40 @@ def home_page(user_email):
         win.destroy()
 
         from login import show_login
+
         show_login()
 
     # Toolbar icons are drawn by icons.py (coloured, flat).  If they cannot be
     # made, this text symbol is shown instead.
     ICON_SIZE = 20
     FALLBACK_SYMBOLS = {
-        "settings": "⚙", "received": "📥", "history": "💬", "shared": "📁",
-        "help": "❓", "about": "ⓘ", "logout": "⇥", "theme": "🌓",
+        "settings": "⚙",
+        "received": "📥",
+        "history": "💬",
+        "shared": "📁",
+        "help": "❓",
+        "about": "ⓘ",
+        "logout": "⇥",
+        "theme": "🌓",
     }
 
     menu_items = [
         ("settings", "Settings", open_settings_window),
         ("received", "Received Files", open_received_files_folder),
-        ("history", "Message History", lambda: history_viewer.open_history(
-            win, DB_NAME, local_username, select=active_chat["username"])),
-        ("shared", "Shared Files", lambda: sharedfiles.open_shared_files(
-            win, DB_NAME, local_username, discovery)),
+        (
+            "history",
+            "Message History",
+            lambda: history_viewer.open_history(
+                win, DB_NAME, local_username, select=active_chat["username"]
+            ),
+        ),
+        (
+            "shared",
+            "Shared Files",
+            lambda: sharedfiles.open_shared_files(
+                win, DB_NAME, local_username, discovery
+            ),
+        ),
         ("help", "Help", open_help),
         ("about", "About", lambda: about.open_about(win)),
         ("logout", "Logout", open_logout),
@@ -2605,19 +2729,22 @@ def home_page(user_email):
             bd=0,
             cursor="hand2",
             highlightthickness=0,
-            command=command
+            command=command,
         )
 
         if picture is not None:
-            btn = tk.Button(
-                top_menu_frame, image=picture, padx=7, pady=4, **options
-            )
-            btn.image = picture              # keep a reference
+            btn = tk.Button(top_menu_frame, image=picture, padx=7, pady=4, **options)
+            btn.image = picture  # keep a reference
         else:
             btn = tk.Button(
-                top_menu_frame, text=FALLBACK_SYMBOLS[key],
-                font=("Segoe UI Symbol", 14), fg=style.WHITE,
-                activeforeground=style.ACCENT, width=3, pady=0, **options
+                top_menu_frame,
+                text=FALLBACK_SYMBOLS[key],
+                font=("Segoe UI Symbol", 14),
+                fg=style.WHITE,
+                activeforeground=style.ACCENT,
+                width=3,
+                pady=0,
+                **options,
             )
             style.hover_text(btn)
 
@@ -2628,9 +2755,9 @@ def home_page(user_email):
         return btn
 
     def add_separator(side):
-        tk.Frame(
-            top_menu_frame, bg=style.BORDER, width=1, height=16
-        ).pack(side=side, padx=3, pady=0)
+        tk.Frame(top_menu_frame, bg=style.BORDER, width=1, height=16).pack(
+            side=side, padx=3, pady=0
+        )
 
     for icon_key, item_title, screen_function in menu_items:
         make_icon_button(icon_key, item_title, screen_function).pack(
@@ -2642,6 +2769,225 @@ def home_page(user_email):
     theme_btn.pack(side="right", padx=0, pady=0)
     add_separator("right")
 
+    # ------------------------------------------------------------------
+    # Notifications (bell icon)
+    # ------------------------------------------------------------------
+    def ensure_verified_column():
+        c = sqlite3.connect(DB_NAME, timeout=30)
+        try:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(register)")}
+            if "email_verified" not in cols:
+                c.execute("ALTER TABLE register "
+                          "ADD COLUMN email_verified INTEGER DEFAULT 1")
+                c.commit()
+        finally:
+            c.close()
+
+    def is_email_verified():
+        try:
+            c = sqlite3.connect(DB_NAME, timeout=30)
+            row = c.execute("SELECT email_verified FROM register "
+                            "WHERE email = ?", (user_email,)).fetchone()
+            c.close()
+            return row is None or row[0] != 0
+        except sqlite3.Error:
+            return True
+
+    def mark_verified():
+        c = sqlite3.connect(DB_NAME, timeout=30)
+        try:
+            c.execute("UPDATE register SET email_verified = 1 "
+                      "WHERE email = ?", (user_email,))
+            c.commit()
+        finally:
+            c.close()
+        state["email_verified"] = True
+        refresh_bell()
+
+    def get_notifications():
+        """[(text, action)]. Naye notifications yahan add kar sakte hain."""
+        items = []
+        if not state["email_verified"]:
+            items.append(("⚠  Verify your email", open_verify_dialog))
+        return items
+
+    def refresh_bell():
+        n = len(get_notifications())
+        bell_btn.config(text=f"🔔 {n}" if n else "🔔")
+
+    def show_notifications():
+        menu = tk.Menu(win, tearoff=0)
+        items = get_notifications()
+        if not items:
+            menu.add_command(label="No new notifications", state="disabled")
+        for text, action in items:
+            menu.add_command(label=text, command=action)
+        try:
+            x = bell_btn.winfo_rootx()
+            y = bell_btn.winfo_rooty() + bell_btn.winfo_height()
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def blink_bell():
+        try:
+            if not win.winfo_exists():
+                return
+            if state["email_verified"]:
+                bell_btn.config(fg=style.WHITE)     # blink band
+                return
+            now_color = bell_btn.cget("fg")
+            bell_btn.config(
+                fg=style.WHITE if now_color == style.RED else style.RED)
+            win.after(600, blink_bell)
+        except tk.TclError:
+            pass
+
+    def open_verify_dialog():
+        MAX_TRIES, COOLDOWN = 5, 30
+        st = {"code": None, "expires": 0, "tries": 0}
+
+        dlg = tk.Toplevel(win)
+        dlg.title("Verify your email")
+        dlg.configure(bg=style.BG)
+        dlg.transient(win)
+        dlg.resizable(False, False)
+        style.center_window(dlg, 420, 330)
+
+        tk.Label(dlg, text="Verify your email",
+                 font=(style.FONT, 16, "bold"), bg=style.BG,
+                 fg=style.WHITE).pack(anchor="w", padx=22, pady=(18, 4))
+        tk.Label(dlg, text=f"We will send a 6-digit code to:\n{user_email}",
+                 justify="left", bg=style.BG, fg=style.MUTED,
+                 font=(style.FONT, 10)).pack(anchor="w", padx=22)
+
+        code_var = tk.StringVar()
+        code_entry = style.make_entry(dlg, textvariable=code_var,
+                                      justify="center")
+        code_entry.config(font=(style.FONT, 16, "bold"))
+        code_entry.pack(fill="x", padx=22, pady=(14, 0), ipady=6)
+
+        status = tk.Label(dlg, text="Sending code...", bg=style.BG,
+                          fg=style.MUTED, wraplength=370, justify="left",
+                          font=(style.FONT, 9))
+        status.pack(anchor="w", padx=22, pady=(8, 0))
+
+        btns = tk.Frame(dlg, bg=style.BG)
+        btns.pack(side="bottom", fill="x", padx=22, pady=16)
+
+        def set_status(text, color):
+            try:
+                status.config(text=text, fg=color)
+            except tk.TclError:
+                pass
+
+        def cooldown(left):
+            try:
+                if not dlg.winfo_exists():
+                    return
+                if left > 0:
+                    resend_btn.config(state="disabled",
+                                      text=f"Resend ({left})")
+                    dlg.after(1000, lambda: cooldown(left - 1))
+                else:
+                    resend_btn.config(state="normal", text="Resend code")
+            except tk.TclError:
+                pass
+
+        def send_new_code():
+            code = email_verify.generate_code()
+            set_status("Sending code...", style.MUTED)
+            resend_btn.config(state="disabled")
+
+            def worker():
+                error = None
+                try:
+                    email_verify.send_code(user_email, code)
+                except Exception as e:
+                    error = str(e)
+
+                def done():
+                    try:
+                        if not dlg.winfo_exists():
+                            return
+                    except tk.TclError:
+                        return
+                    if error:
+                        set_status(error, style.RED)
+                        resend_btn.config(state="normal")
+                        return
+                    st.update(code=code, tries=0,
+                              expires=time.time() + email_verify.CODE_LIFETIME)
+                    set_status("Code sent. Check your inbox (and spam).",
+                               style.MUTED)
+                    cooldown(COOLDOWN)
+
+                try:
+                    dlg.after(0, done)
+                except (tk.TclError, RuntimeError):
+                    pass
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def verify(event=None):
+            entered = code_var.get().strip()
+            if st["code"] is None:
+                set_status("Wait for the code to be sent first.", style.RED)
+                return
+            if time.time() > st["expires"]:
+                set_status("This code has expired. Click Resend code.",
+                           style.RED)
+                return
+            if st["tries"] >= MAX_TRIES:
+                set_status("Too many wrong attempts. Click Resend code.",
+                           style.RED)
+                return
+            if secrets.compare_digest(entered, st["code"]):
+                dlg.destroy()
+                mark_verified()
+                messagebox.showinfo("Verified",
+                                    "Your email is verified.", parent=win)
+                return
+            st["tries"] += 1
+            set_status(f"Wrong code. {MAX_TRIES - st['tries']} attempt(s) left.",
+                       style.RED)
+
+        verify_btn = style.make_button(btns, "Verify", verify,
+                                       kind="primary", width=12)
+        verify_btn.pack(side="right", padx=(6, 0))
+        resend_btn = style.make_button(btns, "Resend code", send_new_code,
+                                       kind="secondary", width=14)
+        resend_btn.pack(side="right")
+
+        code_entry.bind("<Return>", verify)
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        try:
+            dlg.grab_set()
+        except tk.TclError:
+            pass
+        code_entry.focus_set()
+        send_new_code()
+
+    # ---- bell button (theme icon ke bilkul saath, right side)
+    bell_btn = tk.Button(
+        top_menu_frame, text="🔔", font=("Segoe UI Emoji", 13),
+        bg=style.CARD, fg=style.WHITE, activebackground=style.BG,
+        activeforeground=style.WHITE, relief="flat", bd=0,
+        cursor="hand2", highlightthickness=0, padx=6,
+        command=show_notifications
+    )
+    bell_btn.pack(side="right", padx=0, pady=0)
+    bell_btn.bind("<Enter>", lambda e: bell_btn.config(bg=style.BG), add="+")
+    bell_btn.bind("<Leave>", lambda e: bell_btn.config(bg=style.CARD), add="+")
+    ToolTip(bell_btn, "Notifications")
+    add_separator("right")
+
+    ensure_verified_column()
+    state["email_verified"] = is_email_verified()
+    refresh_bell()
+    if not state["email_verified"]:
+        blink_bell()
+    
     win.bind_all("<KeyPress>", mark_activity)
     win.bind_all("<Button>", mark_activity)
     win.bind_all("<Motion>", mark_activity)
@@ -2661,6 +3007,8 @@ def home_page(user_email):
 
     win.mainloop()
 
+
 if __name__ == "__main__":
     from login import show_login
+
     show_login()

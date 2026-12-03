@@ -10,10 +10,6 @@ from PIL import Image, ImageTk
 import style
 import brand
 
-import threading
-import time
-import email_verify
-
 DB_NAME = style.data_path("lan_connect_project.db")
 
 LOGO_PATH = style.resource_path("pmd_logo.png")
@@ -49,6 +45,11 @@ def create_database():
             )
         """)
 
+        cols = {r[1] for r in c.execute("PRAGMA table_info(register)")}
+        if "email_verified" not in cols:
+            c.execute(
+                "ALTER TABLE register ADD COLUMN email_verified INTEGER DEFAULT 1"
+            )
         conn.commit()
     finally:
         conn.close()
@@ -260,8 +261,9 @@ def open_register():
             conn.execute(
                 """
                 INSERT INTO register
-                (firstname, lastname, department, jobtitle, email, password)
-                VALUES (?, ?, ?, ?, ?, ?)
+                (firstname, lastname, department, jobtitle, email, password,
+                 email_verified)
+                VALUES (?, ?, ?, ?, ?, ?, 0)
                 """,
                 (first, last, dept, job, mail, hash_password(user_pass)),
             )
@@ -280,138 +282,9 @@ def open_register():
         if success:
             messagebox.showinfo(
                 "Registration Successful",
-                "Your email is verified and your account has been "
-                "created successfully!",
+                "Your account has been created. Please login.",
                 parent=win)
             win.destroy()
-
-    def open_verify_dialog(mail, on_success):
-        """Sends a 6-digit code to `mail` and asks the user to enter it."""
-        MAX_TRIES = 5
-        COOLDOWN = 30
-        st = {"code": None, "expires": 0, "tries": 0}
-
-        dlg = tk.Toplevel(win)
-        dlg.title("Verify your email")
-        dlg.configure(bg=style.BG)
-        dlg.transient(win)
-        dlg.resizable(False, False)
-        style.center_window(dlg, 420, 330)
-
-        tk.Label(dlg, text="Verify your email",
-                 font=(style.FONT, 16, "bold"), bg=style.BG,
-                 fg=style.WHITE).pack(anchor="w", padx=22, pady=(18, 4))
-        tk.Label(dlg, text=f"We sent a 6-digit code to:\n{mail}",
-                 justify="left", bg=style.BG, fg=style.MUTED,
-                 font=(style.FONT, 10)).pack(anchor="w", padx=22)
-
-        code_var = tk.StringVar()
-        code_entry = style.make_entry(dlg, textvariable=code_var,
-                                      justify="center")
-        code_entry.config(font=(style.FONT, 16, "bold"))
-        code_entry.pack(fill="x", padx=22, pady=(14, 0), ipady=6)
-
-        status = tk.Label(dlg, text="Sending code...", bg=style.BG,
-                          fg=style.MUTED, wraplength=370, justify="left",
-                          font=(style.FONT, 9))
-        status.pack(anchor="w", padx=22, pady=(8, 0))
-
-        btns = tk.Frame(dlg, bg=style.BG)
-        btns.pack(side="bottom", fill="x", padx=22, pady=16)
-
-        def set_status(text, color):
-            try:
-                status.config(text=text, fg=color)
-            except tk.TclError:
-                pass
-
-        def cooldown(left):
-            try:
-                if not dlg.winfo_exists():
-                    return
-                if left > 0:
-                    resend_btn.config(state="disabled",
-                                      text=f"Resend ({left})")
-                    dlg.after(1000, lambda: cooldown(left - 1))
-                else:
-                    resend_btn.config(state="normal", text="Resend code")
-            except tk.TclError:
-                pass
-
-        def send_new_code():
-            code = email_verify.generate_code()
-            set_status("Sending code...", style.MUTED)
-            resend_btn.config(state="disabled")
-
-            def worker():
-                error = None
-                try:
-                    email_verify.send_code(mail, code)
-                except Exception as e:
-                    error = str(e)
-
-                def done():
-                    try:
-                        if not dlg.winfo_exists():
-                            return
-                    except tk.TclError:
-                        return
-                    if error:
-                        set_status(error, style.RED)
-                        resend_btn.config(state="normal")
-                        return
-                    st.update(code=code, tries=0,
-                              expires=time.time() + email_verify.CODE_LIFETIME)
-                    set_status("Code sent. Check your inbox (and spam).",
-                               style.MUTED)
-                    cooldown(COOLDOWN)
-
-                try:
-                    dlg.after(0, done)
-                except (tk.TclError, RuntimeError):
-                    pass
-
-            threading.Thread(target=worker, daemon=True).start()
-
-        def verify(event=None):
-            entered = code_var.get().strip()
-
-            if st["code"] is None:
-                set_status("Wait for the code to be sent first.", style.RED)
-                return
-            if time.time() > st["expires"]:
-                set_status("This code has expired. Click Resend code.",
-                           style.RED)
-                return
-            if st["tries"] >= MAX_TRIES:
-                set_status("Too many wrong attempts. Click Resend code.",
-                           style.RED)
-                return
-
-            if secrets.compare_digest(entered, st["code"]):
-                dlg.destroy()
-                on_success()
-                return
-
-            st["tries"] += 1
-            left = MAX_TRIES - st["tries"]
-            set_status(f"Wrong code. {left} attempt(s) left.", style.RED)
-
-        verify_btn = style.make_button(btns, "Verify", verify,
-                                       kind="primary", width=12)
-        verify_btn.pack(side="right", padx=(6, 0))
-        resend_btn = style.make_button(btns, "Resend code", send_new_code,
-                                       kind="secondary", width=14)
-        resend_btn.pack(side="right")
-
-        code_entry.bind("<Return>", verify)
-        dlg.bind("<Escape>", lambda e: dlg.destroy())
-        try:
-            dlg.grab_set()
-        except tk.TclError:
-            pass
-        code_entry.focus_set()
-        send_new_code()
 
     def register_user(event=None):
         first = get_text(first_name).strip()
@@ -447,10 +320,7 @@ def open_register():
             return
 
         # Account is saved ONLY after the code is verified
-        open_verify_dialog(
-            mail,
-            lambda: save_account(first, last, dept, job, mail, user_pass)
-        )
+        save_account(first, last, dept, job, mail, user_pass)
 
     style.make_button(card, "Register", register_user, kind="primary", pady=10).pack(
         fill="x", pady=(6, 0)
