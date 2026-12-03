@@ -199,3 +199,8 @@ def get(name, size=20, color=None):
             print("[ICONS] Could not make icon", name, ":", error)
             _cache[key] = None
     return _cache[key]
+
+def clear():
+    """Cache saaf karein. Nayi Tk() window banne par zaroor call karein,
+    kyunke purani window ki PhotoImages naye root mein kaam nahi karti."""
+    _cache.clear()
