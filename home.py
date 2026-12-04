@@ -474,6 +474,19 @@ def open_help():
 def open_about():
     open_screen("About")
 
+def blend(base, tint, amount):
+    """base colour mein tint ki 'amount' (0..1) milao. Fail ho to base wapas."""
+    try:
+        b = base.lstrip("#")
+        t = tint.lstrip("#")
+        out = "#"
+        for i in (0, 2, 4):
+            x = int(b[i:i + 2], 16)
+            y = int(t[i:i + 2], 16)
+            out += f"{round(x + (y - x) * amount):02x}"
+        return out
+    except Exception:
+        return base
 
 def day_label(day):
     """Heading above the messages of one day: Today / Yesterday / weekday."""
@@ -522,6 +535,7 @@ class ChatView(tk.Frame):
         self._copy_text = ""
         self._last_day = None  # day of the last message shown
         self._separators = []  # (label, day) of the day headings
+        self.pal = (style.BG, style.CARD, style.ACCENT)   # (bg, card, accent)
 
         self.canvas = tk.Canvas(self, bg=style.BG, highlightthickness=0, bd=0)
         self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
@@ -619,7 +633,7 @@ class ChatView(tk.Frame):
         label = tk.Label(
             row,
             text=day_label(day),
-            bg=style.CARD,
+            bg=self.pal[1],
             fg=style.MUTED,
             font=(style.FONT, 9, "bold"),
             padx=14,
@@ -662,15 +676,15 @@ class ChatView(tk.Frame):
             self._last_day = day
         self._refresh_separators()
 
-        row = tk.Frame(self.inner, bg=style.BG)
+        row = tk.Frame(self.inner, bg=self.pal[0])
         row.pack(fill="x", pady=(0, 10))
 
         if is_me:
-            bubble_bg, text_fg, time_fg = style.ACCENT, style.ON_ACCENT, style.ON_ACCENT
-            border = style.ACCENT
+            bubble_bg, text_fg, time_fg = self.pal[2], style.ON_ACCENT, style.ON_ACCENT
+            border = self.pal[2]
             side, pad = "right", (70, 16)
         else:
-            bubble_bg, text_fg, time_fg = style.CARD, style.TEXT, style.MUTED
+            bubble_bg, text_fg, time_fg = self.pal[1], style.TEXT, style.MUTED
             border = style.BORDER
             side, pad = "left", (16, 70)
 
@@ -957,6 +971,7 @@ def home_page(user_email):
     style.save_preference(state["theme_mode"])
 
     win = tk.Tk()
+    icons.clear()
     win.title("Nexo Lan Messenger")
     win.configure(bg=style.BG)
     style.set_app_icon(win)
@@ -1882,7 +1897,7 @@ def home_page(user_email):
     def open_group_chat():
         unread.pop(groupchat.UNREAD_KEY, None)
         render_users()
-        groupchat.open_group_window(
+        gw = groupchat.open_group_window(
             win,
             local_username,
             discovery,
@@ -1892,6 +1907,8 @@ def home_page(user_email):
             ChatView,
             font_px(),
         )
+        if gw is not None:
+            apply_group_theme(gw.top, "general")
 
     def send_to_peer(name, obj):
         return message_service.send_json(name, obj) if message_service else False
@@ -1955,9 +1972,11 @@ def home_page(user_email):
     def open_custom_group(gid):
         unread.pop("cg:" + gid, None)
         render_users()
-        customgroups.open_group_window(
+        w = customgroups.open_group_window(
             win, local_username, gid, send_to_peer, ChatView, font_px(), render_users
         )
+        if w:
+            apply_group_theme(w.top, gid)
 
     def create_group_clicked():
         customgroups.open_create_dialog(
@@ -2064,6 +2083,336 @@ def home_page(user_email):
             expanded_groups.add(gid)
         render_users()
 
+    # ---------- per-group settings (icon + theme colour, sirf is PC par) ----------
+    GROUP_ICONS = ["g_team", "g_briefcase", "g_target", "g_chat",
+        "g_bulb", "g_book", "g_shield", "g_star",
+        "g_building", "g_globe", "g_bolt", "g_flag"]
+    GROUP_COLORS = {
+        "Indigo": "#4F46E5", "Blue": "#2563EB", "Sky": "#0284C7",
+        "Teal": "#0F766E", "Emerald": "#059669", "Amber": "#B45309",
+        "Rose": "#BE123C", "Violet": "#7C3AED", "Slate": "#475569",
+        "Plum": "#86198F",
+    }
+
+    def make_group_icon(parent, icon, color, bg=None, size=20):
+        """Drawn icon (g_...) ya purana emoji, dono handle karta hai."""
+        bg = bg or style.CARD
+        pic = icons.get(icon, size, color) if str(icon).startswith("g_") else None
+        if pic is not None:
+            lbl = tk.Label(parent, image=pic, bg=bg, cursor="hand2")
+            lbl.image = pic
+        else:
+            text = "👥" if str(icon).startswith("g_") else icon
+            lbl = tk.Label(parent, text=text, bg=bg, fg=color,
+                           font=("Segoe UI Emoji", 12), cursor="hand2")
+        return lbl
+
+    def gs_init():
+        c = sqlite3.connect(DB_NAME, timeout=30)
+        try:
+            c.execute("""CREATE TABLE IF NOT EXISTS group_settings (
+                         gid TEXT PRIMARY KEY, icon TEXT, color TEXT)""")
+            c.commit()
+        finally:
+            c.close()
+
+    def get_group_style(gid):
+        """(icon, color). color None = default theme accent."""
+        try:
+            c = sqlite3.connect(DB_NAME, timeout=30)
+            row = c.execute(
+                "SELECT icon, color FROM group_settings " "WHERE gid=?", (gid,)
+            ).fetchone()
+            c.close()
+            if row:
+                return (row[0] or "g_team"), row[1]
+        except sqlite3.Error:
+            pass
+        return "g_team", None
+
+    def set_group_style(gid, icon, color):
+        c = sqlite3.connect(DB_NAME, timeout=30)
+        try:
+            c.execute(
+                "INSERT OR REPLACE INTO group_settings VALUES (?,?,?)",
+                (gid, icon, color),
+            )
+            c.commit()
+        finally:
+            c.close()
+
+    gs_init()
+
+    _UNSET = object()
+    DEFAULT_PAL = lambda: (style.BG, style.CARD, style.ACCENT)
+
+    def group_palette(color):
+        if color:
+            return (
+                blend(style.BG, color, 0.14),
+                blend(style.CARD, color, 0.22),
+                color,
+            )
+        return DEFAULT_PAL()
+
+    def recolor_tree(widget, mapping, new):
+        """Widget aur uske bachon ka rang badalta hai (dusri Toplevel ko chhor kar)."""
+        for opt in ("bg", "activebackground", "highlightbackground"):
+            try:
+                cur = str(widget.cget(opt)).lower()
+            except tk.TclError:
+                continue
+            if cur in mapping:
+                try:
+                    widget.configure(**{opt: mapping[cur]})
+                except tk.TclError:
+                    pass
+        if isinstance(widget, ChatView):
+            widget.pal = new
+        for child in widget.winfo_children():
+            if isinstance(child, tk.Toplevel):
+                continue
+            recolor_tree(child, mapping, new)
+
+    def theme_window(w, new):
+        old = getattr(w, "_pal", None) or DEFAULT_PAL()
+        if tuple(old) != tuple(new):
+            mapping = {
+                o.lower(): n for o, n in zip(old, new) if o.lower() != n.lower()
+            }
+            recolor_tree(w, mapping, new)
+        w._pal = new
+    def sweep(top):
+        """Group window ke andar khuli har dialog ko theme + icon do."""
+        def walk(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Toplevel):
+                    theme_window(child, top._target)
+                    apply_group_icon(child, top._gid, *top._gstyle)
+                walk(child)
+        walk(top)
+
+    def watch(top):
+        try:
+            if not top.winfo_exists():
+                return
+            sweep(top)
+            top.after(400, lambda: watch(top))
+        except tk.TclError:
+            pass
+
+    def group_name(gid):
+        if gid == "general":
+            return groupchat.GROUP_NAME
+        g = customgroups.get_group(gid)
+        return g[0] if g else ""
+
+    def apply_group_icon(w, gid, icon, color):
+        """Window ke title bar / taskbar icon aur header ke naam ke saath icon lagata hai.
+        Naya icon chunne par purana icon hat kar naya aa jata hai."""
+        col = color or style.ACCENT
+        key = (icon, col)
+        if getattr(w, "_gik", None) == key:
+            return
+        if not str(icon).startswith("g_"):
+            return
+        try:
+            from PIL import ImageTk
+            big = icons.render(icon, 32, col)
+            if big is not None:
+                w._gphoto = ImageTk.PhotoImage(big)
+                w.iconphoto(False, w._gphoto)
+            small = icons.get(icon, 22, col)
+            gname = group_name(gid)
+
+            def walk(x):
+                for c in x.winfo_children():
+                    if isinstance(c, tk.Toplevel):
+                        continue
+                    if small is not None and isinstance(c, tk.Label):
+                        try:
+                            txt = str(c.cget("text")).strip()
+                        except tk.TclError:
+                            txt = ""
+                        is_title = (
+                            txt == gname
+                            or (txt.endswith(gname) and len(txt) - len(gname) <= 4)
+                        )
+                        if getattr(c, "_is_gicon", False) or is_title:
+                            c.configure(image=small, compound="left",
+                                        text="  " + gname)
+                            c.image = small          # purani image ka reference hat gaya
+                            c._is_gicon = True
+                    walk(c)
+
+            walk(w)
+            w._gik = key
+        except tk.TclError:
+            pass
+
+    def apply_group_theme(top, gid, color=_UNSET, icon=_UNSET):
+        """Group window + uski saari dialogs ko group ke colour aur icon mein karo."""
+        saved_icon, saved_color = get_group_style(gid)
+        if color is _UNSET:
+            color = saved_color
+        if icon is _UNSET:
+            icon = saved_icon
+        new = group_palette(color)
+        try:
+            top._gid = gid
+            top._gstyle = (icon, color)
+            top._target = new
+            theme_window(top, new)
+            apply_group_icon(top, gid, icon, color)
+            sweep(top)
+            if not getattr(top, "_watching", False):
+                top._watching = True
+                watch(top)
+        except tk.TclError:
+            pass
+
+    def open_group_settings(gid):
+        if gid == "general":
+            gname = groupchat.GROUP_NAME
+        else:
+            group = customgroups.get_group(gid)
+            if not group:
+                return
+            gname = group[0]
+        icon0, color0 = get_group_style(gid)
+        chosen = {"icon": icon0, "color": color0}
+
+        dlg = tk.Toplevel(win)
+        dlg.title(f"{gname} - Settings")
+        dlg.configure(bg=style.BG)
+        dlg.transient(win)
+        dlg.resizable(False, False)
+        style.center_window(dlg, 460, 600)
+
+        def card_bg():
+            return (getattr(dlg, "_pal", None)
+                    or (style.BG, style.CARD, style.ACCENT))[1]
+
+        tk.Label(dlg, text="Group Settings", font=(style.FONT, 16, "bold"),
+                 bg=style.BG, fg=style.WHITE).pack(anchor="w", padx=22,
+                                                   pady=(18, 8))
+
+        # ---- live preview
+        preview = tk.Frame(dlg, bg=style.CARD)
+        preview.pack(fill="x", padx=22)
+
+        def refresh():
+            card = card_bg()
+            col = chosen["color"] or style.ACCENT
+            preview.configure(bg=card)
+            for w in preview.winfo_children():
+                w.destroy()
+            ic = make_group_icon(preview, chosen["icon"], col, bg=card,
+                                 size=28)
+            ic.config(cursor="arrow")
+            ic.pack(side="left", padx=(16, 10), pady=12)
+            tk.Label(preview, text=gname, bg=card, fg=col,
+                     font=(style.FONT, 13, "bold")).pack(side="left")
+
+        # ---- icons
+        tk.Label(dlg, text="Group icon", font=(style.FONT, 10, "bold"),
+                 bg=style.BG, fg=style.WHITE).pack(anchor="w", padx=22,
+                                                   pady=(18, 6))
+        tiles = tk.Frame(dlg, bg=style.BG)
+        tiles.pack(anchor="w", padx=19)
+
+        def draw_tiles():
+            card = card_bg()
+            col = chosen["color"] or style.ACCENT
+            for w in tiles.winfo_children():
+                w.destroy()
+            for i, key in enumerate(GROUP_ICONS):
+                sel = chosen["icon"] == key
+                cell = tk.Frame(tiles, bg=card, highlightthickness=2,
+                                highlightbackground=col if sel else card,
+                                cursor="hand2")
+                cell.grid(row=i // 6, column=i % 6, padx=3, pady=3)
+                lbl = make_group_icon(cell, key, col, bg=card, size=24)
+                lbl.pack(padx=9, pady=8)
+                for w in (cell, lbl):
+                    w.bind("<Button-1>", lambda e, k=key: pick_icon(k))
+
+        # ---- colours
+        tk.Label(dlg, text="Theme colour", font=(style.FONT, 10, "bold"),
+                 bg=style.BG, fg=style.WHITE).pack(anchor="w", padx=22,
+                                                   pady=(18, 6))
+        swatches = tk.Frame(dlg, bg=style.BG)
+        swatches.pack(anchor="w", padx=19)
+
+        def draw_swatches():
+            for w in swatches.winfo_children():
+                w.destroy()
+            for i, (cname, hexcol) in enumerate(GROUP_COLORS.items()):
+                sel = chosen["color"] == hexcol
+                s = tk.Label(swatches, bg=hexcol, fg="#ffffff",
+                             text="✓" if sel else "",
+                             font=(style.FONT, 11, "bold"), width=5,
+                             height=2, cursor="hand2")
+                s.grid(row=i // 5, column=i % 5, padx=3, pady=3)
+                s.bind("<Button-1>", lambda e, h=hexcol: pick_color(h))
+                ToolTip(s, cname)
+
+        d = tk.Label(dlg, text="Use default theme colour", bg=style.BG,
+                     fg=style.ACCENT, cursor="hand2",
+                     font=(style.FONT, 9, "underline"))
+        d.pack(anchor="w", padx=22, pady=(8, 0))
+        d.bind("<Button-1>", lambda e: pick_color(None))
+
+        def redraw():
+            refresh()
+            draw_tiles()
+            draw_swatches()
+
+        def pick_icon(key):
+            chosen["icon"] = key
+            apply_group_theme(dlg, gid, chosen["color"], key)
+            redraw()
+
+        def pick_color(col):
+            chosen["color"] = col
+            apply_group_theme(dlg, gid, col, chosen["icon"])
+            redraw()
+
+        def reset():
+            chosen["icon"], chosen["color"] = "g_team", None
+            apply_group_theme(dlg, gid, None, "g_team")
+            redraw()
+
+        def save():
+            set_group_style(gid, chosen["icon"] or "g_team", chosen["color"])
+            dlg.destroy()
+            render_users()
+            if gid == "general":
+                gw = groupchat.window_open()
+                top = getattr(gw, "top", None)
+            else:
+                gw = customgroups.get_window(gid)
+                top = gw.top if gw else None
+            if top is not None:
+                top._gik = None          # naya icon zaroor lage
+                apply_group_theme(top, gid)
+                
+        btns = tk.Frame(dlg, bg=style.BG)
+        btns.pack(side="bottom", fill="x", padx=22, pady=16)
+        style.make_button(btns, "Save", save, kind="primary",
+                          width=10).pack(side="right", padx=(6, 0))
+        style.make_button(btns, "Reset", reset, kind="secondary",
+                          width=10).pack(side="right", padx=6)
+        style.make_button(btns, "Cancel", dlg.destroy, kind="secondary",
+                          width=10).pack(side="right")
+
+        redraw()
+        apply_group_theme(dlg, gid)
+        try:
+            dlg.grab_set()
+        except tk.TclError:
+            pass
+
     def add_custom_groups():
         """Apne groups. Click karne par members ki list khulti hai."""
         try:
@@ -2076,18 +2425,16 @@ def home_page(user_email):
             count = unread.get("cg:" + gid, 0)
             opened = gid in expanded_groups
 
+            g_icon, g_color = get_group_style(gid)
+            g_color = g_color or style.ACCENT
+
             row = tk.Frame(online_users_frame, bg=style.CARD)
             row.pack(fill="x", padx=10, pady=3)
 
-            icon = tk.Label(
-                row,
-                text="👥",
-                bg=style.CARD,
-                fg=style.ACCENT,
-                font=PANEL_FONT,
-                cursor="hand2",
-            )
+            icon = make_group_icon(row, g_icon, g_color)
             icon.pack(side="left", padx=(0, 7))
+            ToolTip(icon, "Group settings")
+            
             label = tk.Label(
                 row,
                 text=f"{name}  ({count})" if count else name,
@@ -2108,8 +2455,9 @@ def home_page(user_email):
             )
             arrow.pack(side="right")
 
-            for widget in (row, icon, label, arrow):
+            for widget in (row, label, arrow):
                 widget.bind("<Button-1>", lambda e, g=gid: toggle_group(g))
+            icon.bind("<Button-1>", lambda e, g=gid: open_group_settings(g))
 
             if not opened:
                 continue
@@ -2187,29 +2535,27 @@ def home_page(user_email):
         plus = tk.Label(
             head,
             text="＋",
-            font=style.ui_font(12, True),
+            font=style.ui_font(18, True),
             bg=style.CARD,
             fg=style.ACCENT,
             cursor="hand2",
         )
-        plus.pack(side="left", padx=(8, 0))
+        plus.pack(side="right", padx=(0, 4))
+        
         plus.bind("<Button-1>", lambda e: create_group_clicked())
         ToolTip(plus, "Create Group")
 
         count = unread.get(groupchat.UNREAD_KEY, 0)
 
+        g_icon, g_color = get_group_style("general")
+        g_color = g_color or style.ACCENT
+
         row = tk.Frame(online_users_frame, bg=style.CARD)
         row.pack(fill="x", padx=10, pady=(5, 2))
 
-        icon = tk.Label(
-            row,
-            text="👥",
-            bg=style.CARD,
-            fg=style.ACCENT,
-            font=PANEL_FONT,
-            cursor="hand2",
-        )
+        icon = make_group_icon(row, g_icon, g_color)
         icon.pack(side="left", padx=(0, 7))
+        ToolTip(icon, "Group settings")
 
         name_label = tk.Label(
             row,
@@ -2224,8 +2570,9 @@ def home_page(user_email):
         )
         name_label.pack(side="left", fill="x", expand=True)
 
-        for widget in (row, icon, name_label):
+        for widget in (row, name_label):
             widget.bind("<Button-1>", lambda event: open_group_chat())
+        icon.bind("<Button-1>", lambda event: open_group_settings("general"))
 
     def render_users():
         for widget in online_users_frame.winfo_children():
@@ -2777,8 +3124,10 @@ def home_page(user_email):
         try:
             cols = {r[1] for r in c.execute("PRAGMA table_info(register)")}
             if "email_verified" not in cols:
-                c.execute("ALTER TABLE register "
-                          "ADD COLUMN email_verified INTEGER DEFAULT 1")
+                c.execute(
+                    "ALTER TABLE register "
+                    "ADD COLUMN email_verified INTEGER DEFAULT 1"
+                )
                 c.commit()
         finally:
             c.close()
@@ -2786,8 +3135,9 @@ def home_page(user_email):
     def is_email_verified():
         try:
             c = sqlite3.connect(DB_NAME, timeout=30)
-            row = c.execute("SELECT email_verified FROM register "
-                            "WHERE email = ?", (user_email,)).fetchone()
+            row = c.execute(
+                "SELECT email_verified FROM register " "WHERE email = ?", (user_email,)
+            ).fetchone()
             c.close()
             return row is None or row[0] != 0
         except sqlite3.Error:
@@ -2796,8 +3146,10 @@ def home_page(user_email):
     def mark_verified():
         c = sqlite3.connect(DB_NAME, timeout=30)
         try:
-            c.execute("UPDATE register SET email_verified = 1 "
-                      "WHERE email = ?", (user_email,))
+            c.execute(
+                "UPDATE register SET email_verified = 1 " "WHERE email = ?",
+                (user_email,),
+            )
             c.commit()
         finally:
             c.close()
@@ -2834,11 +3186,10 @@ def home_page(user_email):
             if not win.winfo_exists():
                 return
             if state["email_verified"]:
-                bell_btn.config(fg=style.WHITE)     # blink band
+                bell_btn.config(fg=style.WHITE)  # blink band
                 return
             now_color = bell_btn.cget("fg")
-            bell_btn.config(
-                fg=style.WHITE if now_color == style.RED else style.RED)
+            bell_btn.config(fg=style.WHITE if now_color == style.RED else style.RED)
             win.after(600, blink_bell)
         except tk.TclError:
             pass
@@ -2854,22 +3205,36 @@ def home_page(user_email):
         dlg.resizable(False, False)
         style.center_window(dlg, 420, 330)
 
-        tk.Label(dlg, text="Verify your email",
-                 font=(style.FONT, 16, "bold"), bg=style.BG,
-                 fg=style.WHITE).pack(anchor="w", padx=22, pady=(18, 4))
-        tk.Label(dlg, text=f"We will send a 6-digit code to:\n{user_email}",
-                 justify="left", bg=style.BG, fg=style.MUTED,
-                 font=(style.FONT, 10)).pack(anchor="w", padx=22)
+        tk.Label(
+            dlg,
+            text="Verify your email",
+            font=(style.FONT, 16, "bold"),
+            bg=style.BG,
+            fg=style.WHITE,
+        ).pack(anchor="w", padx=22, pady=(18, 4))
+        tk.Label(
+            dlg,
+            text=f"We will send a 6-digit code to:\n{user_email}",
+            justify="left",
+            bg=style.BG,
+            fg=style.MUTED,
+            font=(style.FONT, 10),
+        ).pack(anchor="w", padx=22)
 
         code_var = tk.StringVar()
-        code_entry = style.make_entry(dlg, textvariable=code_var,
-                                      justify="center")
+        code_entry = style.make_entry(dlg, textvariable=code_var, justify="center")
         code_entry.config(font=(style.FONT, 16, "bold"))
         code_entry.pack(fill="x", padx=22, pady=(14, 0), ipady=6)
 
-        status = tk.Label(dlg, text="Sending code...", bg=style.BG,
-                          fg=style.MUTED, wraplength=370, justify="left",
-                          font=(style.FONT, 9))
+        status = tk.Label(
+            dlg,
+            text="Sending code...",
+            bg=style.BG,
+            fg=style.MUTED,
+            wraplength=370,
+            justify="left",
+            font=(style.FONT, 9),
+        )
         status.pack(anchor="w", padx=22, pady=(8, 0))
 
         btns = tk.Frame(dlg, bg=style.BG)
@@ -2886,8 +3251,7 @@ def home_page(user_email):
                 if not dlg.winfo_exists():
                     return
                 if left > 0:
-                    resend_btn.config(state="disabled",
-                                      text=f"Resend ({left})")
+                    resend_btn.config(state="disabled", text=f"Resend ({left})")
                     dlg.after(1000, lambda: cooldown(left - 1))
                 else:
                     resend_btn.config(state="normal", text="Resend code")
@@ -2916,10 +3280,12 @@ def home_page(user_email):
                         set_status(error, style.RED)
                         resend_btn.config(state="normal")
                         return
-                    st.update(code=code, tries=0,
-                              expires=time.time() + email_verify.CODE_LIFETIME)
-                    set_status("Code sent. Check your inbox (and spam).",
-                               style.MUTED)
+                    st.update(
+                        code=code,
+                        tries=0,
+                        expires=time.time() + email_verify.CODE_LIFETIME,
+                    )
+                    set_status("Code sent. Check your inbox (and spam).", style.MUTED)
                     cooldown(COOLDOWN)
 
                 try:
@@ -2935,28 +3301,26 @@ def home_page(user_email):
                 set_status("Wait for the code to be sent first.", style.RED)
                 return
             if time.time() > st["expires"]:
-                set_status("This code has expired. Click Resend code.",
-                           style.RED)
+                set_status("This code has expired. Click Resend code.", style.RED)
                 return
             if st["tries"] >= MAX_TRIES:
-                set_status("Too many wrong attempts. Click Resend code.",
-                           style.RED)
+                set_status("Too many wrong attempts. Click Resend code.", style.RED)
                 return
             if secrets.compare_digest(entered, st["code"]):
                 dlg.destroy()
                 mark_verified()
-                messagebox.showinfo("Verified",
-                                    "Your email is verified.", parent=win)
+                messagebox.showinfo("Verified", "Your email is verified.", parent=win)
                 return
             st["tries"] += 1
-            set_status(f"Wrong code. {MAX_TRIES - st['tries']} attempt(s) left.",
-                       style.RED)
+            set_status(
+                f"Wrong code. {MAX_TRIES - st['tries']} attempt(s) left.", style.RED
+            )
 
-        verify_btn = style.make_button(btns, "Verify", verify,
-                                       kind="primary", width=12)
+        verify_btn = style.make_button(btns, "Verify", verify, kind="primary", width=12)
         verify_btn.pack(side="right", padx=(6, 0))
-        resend_btn = style.make_button(btns, "Resend code", send_new_code,
-                                       kind="secondary", width=14)
+        resend_btn = style.make_button(
+            btns, "Resend code", send_new_code, kind="secondary", width=14
+        )
         resend_btn.pack(side="right")
 
         code_entry.bind("<Return>", verify)
@@ -2970,11 +3334,19 @@ def home_page(user_email):
 
     # ---- bell button (theme icon ke bilkul saath, right side)
     bell_btn = tk.Button(
-        top_menu_frame, text="🔔", font=("Segoe UI Emoji", 13),
-        bg=style.CARD, fg=style.WHITE, activebackground=style.BG,
-        activeforeground=style.WHITE, relief="flat", bd=0,
-        cursor="hand2", highlightthickness=0, padx=6,
-        command=show_notifications
+        top_menu_frame,
+        text="🔔",
+        font=("Segoe UI Emoji", 13),
+        bg=style.CARD,
+        fg=style.WHITE,
+        activebackground=style.BG,
+        activeforeground=style.WHITE,
+        relief="flat",
+        bd=0,
+        cursor="hand2",
+        highlightthickness=0,
+        padx=6,
+        command=show_notifications,
     )
     bell_btn.pack(side="right", padx=0, pady=0)
     bell_btn.bind("<Enter>", lambda e: bell_btn.config(bg=style.BG), add="+")
@@ -2987,7 +3359,7 @@ def home_page(user_email):
     refresh_bell()
     if not state["email_verified"]:
         blink_bell()
-    
+
     win.bind_all("<KeyPress>", mark_activity)
     win.bind_all("<Button>", mark_activity)
     win.bind_all("<Motion>", mark_activity)

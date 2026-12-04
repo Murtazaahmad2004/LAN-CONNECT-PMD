@@ -157,6 +157,103 @@ def _close(d, u, c):
     for x, y in ((5, 5), (15, 15), (15, 5), (5, 15)):
         d.ellipse((x * u - r, y * u - r, x * u + r, y * u + r), fill=c)
 
+_CLEAR = (0, 0, 0, 0)
+
+
+def _g_team(d, u, c):
+    for x0, x1, p0, p1 in ((2.5, 6.5, 0.5, 8.5), (13.5, 17.5, 11.5, 19.5)):
+        d.ellipse((x0 * u, 5 * u, x1 * u, 9 * u), fill=c)
+        d.pieslice((p0 * u, 10.5 * u, p1 * u, 18.5 * u), 180, 360, fill=c)
+    d.ellipse((7 * u, 3 * u, 13 * u, 9 * u), fill=c)
+    d.pieslice((4 * u, 10 * u, 16 * u, 22 * u), 180, 360, fill=c)
+
+
+def _g_briefcase(d, u, c):
+    d.rounded_rectangle((7 * u, 3 * u, 13 * u, 8 * u), radius=1 * u,
+                        outline=c, width=int(1.8 * u))
+    d.rounded_rectangle((2 * u, 6 * u, 18 * u, 17 * u), radius=2 * u, fill=c)
+    d.rectangle((2 * u, 10.6 * u, 18 * u, 11.4 * u), fill=_CLEAR)
+    d.rectangle((9 * u, 9.6 * u, 11 * u, 12.4 * u), fill=c)
+
+
+def _g_target(d, u, c):
+    d.ellipse((2 * u, 2 * u, 18 * u, 18 * u), outline=c, width=int(1.8 * u))
+    d.ellipse((6 * u, 6 * u, 14 * u, 14 * u), outline=c, width=int(1.8 * u))
+    d.ellipse((8.8 * u, 8.8 * u, 11.2 * u, 11.2 * u), fill=c)
+
+
+def _g_chat(d, u, c):
+    d.rounded_rectangle((2 * u, 3 * u, 18 * u, 14 * u), radius=3 * u, fill=c)
+    d.polygon([(5 * u, 13 * u), (5 * u, 18 * u), (10.5 * u, 13 * u)], fill=c)
+    for x in (6.5, 10, 13.5):
+        d.ellipse(((x - 0.9) * u, 7.6 * u, (x + 0.9) * u, 9.4 * u), fill=_CLEAR)
+
+
+def _g_bulb(d, u, c):
+    d.ellipse((4.5 * u, 2 * u, 15.5 * u, 13 * u), fill=c)
+    d.rounded_rectangle((7.5 * u, 12 * u, 12.5 * u, 16.5 * u),
+                        radius=1 * u, fill=c)
+    d.line([(7.5 * u, 14.3 * u), (12.5 * u, 14.3 * u)], fill=_CLEAR,
+           width=int(0.8 * u))
+    d.rounded_rectangle((8.4 * u, 16.5 * u, 11.6 * u, 18.5 * u),
+                        radius=1 * u, fill=c)
+
+
+def _g_book(d, u, c):
+    d.rounded_rectangle((2.5 * u, 3.5 * u, 17.5 * u, 16.5 * u),
+                        radius=1.6 * u, fill=c)
+    d.rectangle((9.4 * u, 3.5 * u, 10.6 * u, 16.5 * u), fill=_CLEAR)
+    for y in (7, 10, 13):
+        d.line([(4.6 * u, y * u), (8 * u, y * u)], fill=_CLEAR,
+               width=int(0.9 * u))
+        d.line([(12 * u, y * u), (15.4 * u, y * u)], fill=_CLEAR,
+               width=int(0.9 * u))
+
+
+def _g_shield(d, u, c):
+    d.polygon([(10 * u, 2 * u), (17 * u, 4.5 * u), (17 * u, 10 * u),
+               (10 * u, 18 * u), (3 * u, 10 * u), (3 * u, 4.5 * u)], fill=c)
+    d.line([(6.8 * u, 9.6 * u), (9 * u, 11.8 * u), (13.2 * u, 7.2 * u)],
+           fill=_CLEAR, width=int(1.8 * u), joint="curve")
+
+
+def _g_star(d, u, c):
+    pts = []
+    for k in range(10):
+        r = 8.6 if k % 2 == 0 else 3.7
+        a = math.radians(-90 + k * 36)
+        pts.append(((10 + r * math.cos(a)) * u, (10.6 + r * math.sin(a)) * u))
+    d.polygon(pts, fill=c)
+
+
+def _g_building(d, u, c):
+    d.rectangle((4 * u, 2.5 * u, 14 * u, 17.5 * u), fill=c)
+    d.rectangle((14 * u, 8 * u, 17 * u, 17.5 * u), fill=c)
+    for x in (6, 10):
+        for y in (4.8, 8.2, 11.6):
+            d.rectangle((x * u, y * u, (x + 2) * u, (y + 2) * u), fill=_CLEAR)
+    d.rectangle((8.2 * u, 14.6 * u, 9.8 * u, 17.5 * u), fill=_CLEAR)
+
+
+def _g_globe(d, u, c):
+    w = int(1.7 * u)
+    d.ellipse((2 * u, 2 * u, 18 * u, 18 * u), outline=c, width=w)
+    d.ellipse((6.5 * u, 2 * u, 13.5 * u, 18 * u), outline=c, width=w)
+    d.line([(2 * u, 10 * u), (18 * u, 10 * u)], fill=c, width=w)
+    d.line([(10 * u, 2 * u), (10 * u, 18 * u)], fill=c, width=w)
+
+
+def _g_bolt(d, u, c):
+    d.polygon([(11.5 * u, 1.5 * u), (4.5 * u, 11 * u), (9.3 * u, 11 * u),
+               (8 * u, 18.5 * u), (15.5 * u, 8.5 * u), (10.7 * u, 8.5 * u)],
+              fill=c)
+
+
+def _g_flag(d, u, c):
+    d.rounded_rectangle((3.8 * u, 2 * u, 5.6 * u, 18 * u), radius=0.8 * u,
+                        fill=c)
+    d.polygon([(5.6 * u, 3 * u), (16.5 * u, 3 * u), (13.5 * u, 7 * u),
+               (16.5 * u, 11 * u), (5.6 * u, 11 * u)], fill=c)
 
 _DRAW = {
     "upload": _upload, "download": _received, "refresh": _refresh,
@@ -164,8 +261,12 @@ _DRAW = {
     "settings": _gear, "received": _received, "history": _history,
     "shared": _shared, "help": _help, "about": _about,
     "logout": _logout, "theme": _theme,
+    
+    "g_team": _g_team, "g_briefcase": _g_briefcase, "g_target": _g_target,
+    "g_chat": _g_chat, "g_bulb": _g_bulb, "g_book": _g_book,
+    "g_shield": _g_shield, "g_star": _g_star, "g_building": _g_building,
+    "g_globe": _g_globe, "g_bolt": _g_bolt, "g_flag": _g_flag,
 }
-
 
 def _rgba(color):
     """'#RRGGBB' or an (r, g, b[, a]) tuple -> (r, g, b, a)."""
@@ -183,7 +284,7 @@ def render(name, size=20, color=None):
     big = size * SCALE
     image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     _DRAW[name](ImageDraw.Draw(image), big / 20.0,
-                _rgba(color) if color else COLORS[name])
+        _rgba(color) if color else COLORS.get(name, (100, 116, 139, 255)))
     return image.resize((size, size), Image.LANCZOS)
 
 
