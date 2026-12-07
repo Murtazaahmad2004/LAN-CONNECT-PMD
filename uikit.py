@@ -66,8 +66,9 @@ def window_header(top, title, subtitle=""):
     header.pack(fill="x")
     tk.Frame(top, bg=style.BORDER, height=1).pack(fill="x")
 
-    tk.Label(header, text="👥", font=style.ui_font(20), bg=style.CARD,
-             fg=style.ACCENT).pack(side="left", padx=(MARGIN, 12), pady=12)
+    icon_slot = tk.Label(header, text="", bg=style.CARD, fg=style.ACCENT)
+    icon_slot._group_icon_slot = True      # home.py yahan picker ka icon lagata ha
+    icon_slot.pack(side="left", padx=(MARGIN, 12), pady=12)
 
     titles = tk.Frame(header, bg=style.CARD)
     titles.pack(side="left", pady=10)

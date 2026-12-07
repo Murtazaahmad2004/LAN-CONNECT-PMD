@@ -30,6 +30,7 @@ import icons
 import secrets
 import email_verify
 
+from PIL import ImageTk
 from tkinter import simpledialog
 import customgroups
 
@@ -2095,16 +2096,11 @@ def home_page(user_email):
     }
 
     def make_group_icon(parent, icon, color, bg=None, size=20):
-        """Drawn icon (g_...) ya purana emoji, dono handle karta hai."""
         bg = bg or style.CARD
-        pic = icons.get(icon, size, color) if str(icon).startswith("g_") else None
-        if pic is not None:
-            lbl = tk.Label(parent, image=pic, bg=bg, cursor="hand2")
-            lbl.image = pic
-        else:
-            text = "👥" if str(icon).startswith("g_") else icon
-            lbl = tk.Label(parent, text=text, bg=bg, fg=color,
-                           font=("Segoe UI Emoji", 12), cursor="hand2")
+        key = icon if str(icon).startswith("g_") else "g_team"
+        pic = icons.get(key, size, color)
+        lbl = tk.Label(parent, image=pic, bg=bg, cursor="hand2")
+        lbl.image = pic
         return lbl
 
     def gs_init():
@@ -2201,15 +2197,8 @@ def home_page(user_email):
         except tk.TclError:
             pass
 
-    def group_name(gid):
-        if gid == "general":
-            return groupchat.GROUP_NAME
-        g = customgroups.get_group(gid)
-        return g[0] if g else ""
-
     def apply_group_icon(w, gid, icon, color):
-        """Window ke title bar / taskbar icon aur header ke naam ke saath icon lagata hai.
-        Naya icon chunne par purana icon hat kar naya aa jata hai."""
+        """Window ke title bar icon aur header ke icon slot ma sirf picker ka icon lagata ha."""
         col = color or style.ACCENT
         key = (icon, col)
         if getattr(w, "_gik", None) == key:
@@ -2222,30 +2211,23 @@ def home_page(user_email):
             if big is not None:
                 w._gphoto = ImageTk.PhotoImage(big)
                 w.iconphoto(False, w._gphoto)
-            small = icons.get(icon, 22, col)
-            gname = group_name(gid)
 
-            def walk(x):
+            small = icons.get(icon, 28, col)
+
+            def find_slots(x, out):
                 for c in x.winfo_children():
                     if isinstance(c, tk.Toplevel):
                         continue
-                    if small is not None and isinstance(c, tk.Label):
-                        try:
-                            txt = str(c.cget("text")).strip()
-                        except tk.TclError:
-                            txt = ""
-                        is_title = (
-                            txt == gname
-                            or (txt.endswith(gname) and len(txt) - len(gname) <= 4)
-                        )
-                        if getattr(c, "_is_gicon", False) or is_title:
-                            c.configure(image=small, compound="left",
-                                        text="  " + gname)
-                            c.image = small          # purani image ka reference hat gaya
-                            c._is_gicon = True
-                    walk(c)
+                    if getattr(c, "_group_icon_slot", False):
+                        out.append(c)
+                    find_slots(c, out)
+                return out
 
-            walk(w)
+            for slot in find_slots(w, []):
+                if small is not None:
+                    slot.configure(image=small, text="")
+                    slot.image = small
+
             w._gik = key
         except tk.TclError:
             pass
@@ -2311,9 +2293,9 @@ def home_page(user_email):
                                  size=28)
             ic.config(cursor="arrow")
             ic.pack(side="left", padx=(16, 10), pady=12)
-            tk.Label(preview, text=gname, bg=card, fg=col,
-                     font=(style.FONT, 13, "bold")).pack(side="left")
-
+            lbl_name = tk.Label(preview, text=gname, bg=card, fg=col, font=(style.FONT, 13, "bold"))
+            lbl_name._no_gicon = True
+            lbl_name.pack(side="left")
         # ---- icons
         tk.Label(dlg, text="Group icon", font=(style.FONT, 10, "bold"),
                  bg=style.BG, fg=style.WHITE).pack(anchor="w", padx=22,
