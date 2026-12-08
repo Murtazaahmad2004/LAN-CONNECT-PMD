@@ -16,6 +16,7 @@ import pystray
 from PIL import Image, ImageDraw
 
 from discovery import CHAT_PORT, LANDiscovery
+import manual
 import style
 import settings
 import netconfig
@@ -33,6 +34,7 @@ import email_verify
 from PIL import ImageTk
 from tkinter import simpledialog
 import customgroups
+import group_invite
 
 # Optional spell checker:  pip install pyspellchecker
 try:
@@ -474,6 +476,7 @@ def open_help():
 
 def open_about():
     open_screen("About")
+
 
 def blend(base, tint, amount):
     """base colour mein tint ki 'amount' (0..1) milao. Fail ho to base wapas."""
@@ -1916,6 +1919,8 @@ def home_page(user_email):
 
     def on_cgroup_event(msg):
         """Network thread: a custom group message / group update arrived."""
+        if group_invite.handle(msg):
+            return
         try:
             result = customgroups.handle_incoming(local_username, msg)
         except sqlite3.Error as e:
@@ -2344,6 +2349,15 @@ def home_page(user_email):
                      font=(style.FONT, 9, "underline"))
         d.pack(anchor="w", padx=22, pady=(8, 0))
         d.bind("<Button-1>", lambda e: pick_color(None))
+        
+        group = None if gid == "general" else customgroups.get_group(gid)
+        if group and group[1] == local_username:  # sirf creator
+            inv = tk.Label(dlg, text="✉  Invite by email", bg=style.BG,
+                           fg=style.ACCENT, cursor="hand2",
+                           font=(style.FONT, 11, "bold"))
+            inv.pack(anchor="w", padx=22, pady=(12, 0))
+            inv.bind("<Button-1>",
+                     lambda e: group_invite.send_invite(dlg, gid))
 
         def redraw():
             refresh()
@@ -2708,6 +2722,7 @@ def home_page(user_email):
     )
 
     chat_started = message_service.start()
+    group_invite.start(DB_NAME, local_username, send_to_peer, lambda: win.after(0, render_users))
 
     if not chat_started:
         messagebox.showwarning(
@@ -2897,7 +2912,9 @@ def home_page(user_email):
             win.unbind_all("<Motion>")
         except tk.TclError:
             pass
-
+        
+        group_invite.stop()
+                
         sharedfiles.stop_sync()
         stop_tray()
 
@@ -3044,7 +3061,7 @@ def home_page(user_email):
                 win, DB_NAME, local_username, discovery
             ),
         ),
-        ("help", "Help", open_help),
+        ("help", "Help", lambda: manual.open_manual(win)),
         ("about", "About", lambda: about.open_about(win)),
         ("logout", "Logout", open_logout),
     ]
