@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import threading
+import time
 import tkinter as tk
 import uuid
 from datetime import datetime, timezone
@@ -11,6 +12,10 @@ import uikit as ui
 
 _DB = None
 _windows = {}
+_outbox_stop = threading.Event()
+
+OUTBOX_KEEP_DAYS = 30
+OUTBOX_RETRY_SECONDS = 5
 
 
 # ---------------------------------------------------------------- database
@@ -34,6 +39,24 @@ def init(db_name):
                 message TEXT NOT NULL,
                 timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
                 msg_uid TEXT UNIQUE
+            )""")
+        # messages waiting for an offline member (kept on the sender's side)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS custom_group_outbox (
+                msg_uid TEXT NOT NULL,
+                member TEXT NOT NULL,
+                sender TEXT NOT NULL,
+                group_id TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created REAL NOT NULL,
+                PRIMARY KEY (msg_uid, member)
+            )""")
+        # which user already received which message (stops double delivery)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS custom_group_received (
+                msg_uid TEXT NOT NULL,
+                member TEXT NOT NULL,
+                PRIMARY KEY (msg_uid, member)
             )""")
         conn.commit()
     finally:
@@ -121,9 +144,61 @@ def send_to_members(send_json, local_user, gid, kind, text=None, uid=None):
             if m != local_user and not send_json(m, dict(obj))]
 
 
+# ------------------------------------------- offline members (outbox)
+def queue_pending(local_user, gid, uid, text, names):
+    """Remember a message for members who were offline."""
+    for member in names:
+        _run("INSERT OR IGNORE INTO custom_group_outbox "
+             "(msg_uid, member, sender, group_id, message, created) "
+             "VALUES (?, ?, ?, ?, ?, ?)",
+             (uid, member, local_user, gid, text, time.time()))
+
+
+def flush_outbox(send_json, local_user):
+    """Tries to deliver every waiting message of this user."""
+    rows = _run("SELECT msg_uid, member, group_id, message, created "
+                "FROM custom_group_outbox WHERE sender = ? "
+                "ORDER BY created", (local_user,), fetch=True)
+    for uid, member, gid, text, created in rows:
+        group = get_group(gid)
+        expired = time.time() - created > OUTBOX_KEEP_DAYS * 86400
+        if not group or member not in group[2] or expired:
+            done = True                  # group gone / member removed
+        else:
+            name, creator, members = group
+            done = send_json(member, {
+                "type": "cgroup_msg", "gid": gid, "name": name,
+                "creator": creator, "members": members,
+                "text": text, "id": uid})
+        if done:
+            _run("DELETE FROM custom_group_outbox "
+                 "WHERE msg_uid = ? AND member = ?", (uid, member))
+
+
+def start_outbox(send_json, local_user):
+    """Call once after login: retries waiting messages in the background."""
+    global _outbox_stop
+    _outbox_stop.set()
+    _outbox_stop = stop = threading.Event()
+
+    def loop():
+        while not stop.wait(OUTBOX_RETRY_SECONDS):
+            try:
+                flush_outbox(send_json, local_user)
+            except Exception as e:
+                print("[CGROUP] Outbox error:", e)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def stop_outbox():
+    _outbox_stop.set()
+
+
 def delete_group_local(gid):
     _run("DELETE FROM custom_groups WHERE group_id = ?", (gid,))
     _run("DELETE FROM custom_group_messages WHERE group_id = ?", (gid,))
+    _run("DELETE FROM custom_group_outbox WHERE group_id = ?", (gid,))
 
 
 def _broadcast_sync(send_json, local_user, gid, name, creator, members,
@@ -133,6 +208,28 @@ def _broadcast_sync(send_json, local_user, gid, name, creator, members,
     for target in targets:
         if target != local_user:
             send_json(target, dict(obj))
+
+
+def add_members(send_json, local_user, gid, names):
+    """Creator only. Adds the names and tells everyone (new members too).
+    Returns True if somebody new was added.  Calling it again for a user who
+    is already a member just sends the group to that user once more."""
+    group = get_group(gid)
+    if not group:
+        return False
+    name, creator, members = group
+    if local_user != creator:
+        return False
+    new = [n for n in dict.fromkeys(names) if n and n not in members]
+    new_members = members + new
+    if new:
+        upsert_group(gid, name, creator, new_members)
+    threading.Thread(
+        target=_broadcast_sync,
+        args=(send_json, local_user, gid, name, creator, new_members,
+              new_members),
+        daemon=True).start()
+    return bool(new)
 
 
 def remove_members(send_json, local_user, gid, names):
@@ -230,11 +327,16 @@ def handle_incoming(local_user, msg):
     if not sender or sender not in existing[2] or not text.strip():
         return None
 
-    saved = _run("INSERT OR IGNORE INTO custom_group_messages "
-                 "(group_id, sender, message, msg_uid) VALUES (?, ?, ?, ?)",
-                 (gid, sender, text, uid))
-    if saved == 0:
-        return None                      # duplicate message
+    _run("INSERT OR IGNORE INTO custom_group_messages "
+         "(group_id, sender, message, msg_uid) VALUES (?, ?, ?, ?)",
+         (gid, sender, text, uid))
+    if uid:
+        # Checked per user, so two copies of the app sharing one database
+        # (testing on one PC) still show the message live.
+        first = _run("INSERT OR IGNORE INTO custom_group_received "
+                     "(msg_uid, member) VALUES (?, ?)", (uid, local_user))
+        if first == 0:
+            return None                  # this user already got it (retry)
     return {"kind": "message", "gid": gid, "name": existing[0],
             "sender": sender, "text": text}
 
@@ -457,12 +559,17 @@ class GroupWindow:
         def worker():
             failed = send_to_members(self.send_json, self.local, self.gid,
                                      "cgroup_msg", text, uid)
+            if failed:                   # offline: deliver when they are back
+                try:
+                    queue_pending(self.local, self.gid, uid, text, failed)
+                except sqlite3.Error as e:
+                    print("[CGROUP] Could not queue message:", e)
 
             def done():
                 if failed:
                     ui.set_status(self.status,
-                                  "Not delivered (offline): "
-                                  + ", ".join(failed), error=True)
+                                  "Offline, will be delivered later: "
+                                  + ", ".join(failed))
                 else:
                     ui.set_status(self.status)
 

@@ -27,6 +27,10 @@ _stop = threading.Event()
 _lock = threading.Lock()
 
 
+def _log(text):
+    print("[INVITE]", text)
+
+
 def _sql(query, args=()):
     conn = sqlite3.connect(_ctx["db"], timeout=30)
     try:
@@ -51,16 +55,31 @@ def start(db, me, send_to_peer, refresh):
             _server = ThreadingHTTPServer(("127.0.0.1", HTTP_PORT), _Handler)
             threading.Thread(target=_server.serve_forever, daemon=True).start()
         except OSError as e:
-            print("[INVITE] Link server could not start:", e)
+            _log(f"Link server could not start: {e}")
 
     _stop.set()
     _stop = threading.Event()
     threading.Thread(target=_retry_loop, args=(_stop,), daemon=True).start()
+    _log(f"Ready for {me}")
 
 
 def stop():
     _stop.set()
     _ctx.pop("me", None)
+
+
+def _deliver(token, creator):
+    """Sends the join request to the creator. True = creator's app got it."""
+    try:
+        ok = bool(_ctx["send"](creator, {"type": "cgroup_sync",
+                                         "action": "invite_join",
+                                         "token": token}))
+    except Exception as e:
+        _log(f"Could not send request: {e}")
+        return False
+    _log(f"Join request to {creator}: "
+         + ("delivered" if ok else "creator is offline / not reachable"))
+    return ok
 
 
 def _retry_loop(stopped):
@@ -75,13 +94,13 @@ def _retry_loop(stopped):
                 if (group and me in group[2]) or time.time() > expires:
                     _sql("DELETE FROM invite_requests WHERE token=? AND me=?",
                          (token, me))
+                    _log(f"{me} is now in the group" if group
+                         and me in group[2] else "Request expired")
                     _ctx["refresh"]()
                     continue
-                _ctx["send"](creator, {"type": "cgroup_sync",
-                                       "action": "invite_join",
-                                       "token": token})
+                _deliver(token, creator)
         except Exception as e:
-            print("[INVITE] Retry error:", e)
+            _log(f"Retry error: {e}")
         stopped.wait(RETRY_SECONDS)
 
 
@@ -91,32 +110,41 @@ def handle(msg):
         return False
 
     user, token = str(msg.get("from", "")), str(msg.get("token", ""))
+    _log(f"Join request received from {user}")
     with _lock:
         rows = _sql("SELECT gid, expires, used_by FROM invites_sent "
                     "WHERE token=? AND owner=?", (token, _ctx.get("me")))
         if not rows or not user:
+            _log("Ignored: this token was not created by this account")
             return True
         gid, expires, used_by = rows[0]
         group = customgroups.get_group(gid)
         if not group:
+            _log("Ignored: group not found")
             return True
 
         first_time = used_by is None and time.time() <= expires
         # dobara request = naye user ko group abhi nahi mila, phir bhejo
         resend = used_by == user and user in group[2]
         if not (first_time or resend):
+            _log("Ignored: link already used by someone else or expired")
             return True
 
+        if not hasattr(customgroups, "add_members"):
+            _log("customgroups.py has no add_members(): replace it with "
+                 "the new customgroups.py")
+            return True
         try:
             customgroups.add_members(_ctx["send"], _ctx["me"], gid, [user])
         except Exception as e:
-            print("[INVITE] Add member error:", e)
+            _log(f"Add member error: {e}")
             return True
 
         group = customgroups.get_group(gid)
         if group and user in group[2]:
             _sql("UPDATE invites_sent SET used_by=? WHERE token=?",
                  (user, token))
+            _log(f"{user} added to '{group[0]}'")
     _ctx["refresh"]()
     return True
 
@@ -141,8 +169,13 @@ class _Handler(BaseHTTPRequestHandler):
         me = _ctx.get("me")
         if not me:
             self._page("<p>Log in to the app, then click the link again.</p>")
-        elif not all(invite.values()) or invite["c"] == me:
-            self._page("<p>This link is not valid for you.</p>")
+        elif not all(invite.values()):
+            self._page("<p>The link is incomplete. Copy the full link.</p>")
+        elif invite["c"] == me:
+            self._page(
+                f"<p>You are logged in as <b>{html.escape(me)}</b>, who sent "
+                "this invite. Open the link on the invited user's computer.</p>"
+            )
         else:
             return invite
         return None
@@ -159,13 +192,22 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         invite = self._invite()
-        if invite:
-            _sql("INSERT OR REPLACE INTO invite_requests VALUES (?,?,?,?,?)",
-                 (invite["t"], _ctx["me"], invite["c"], invite["g"],
-                  time.time() + LIFETIME))
+        if not invite:
+            return
+        _sql("INSERT OR REPLACE INTO invite_requests VALUES (?,?,?,?,?)",
+             (invite["t"], _ctx["me"], invite["c"], invite["g"],
+              time.time() + LIFETIME))
+        creator = html.escape(invite["c"])
+        if _deliver(invite["t"], invite["c"]):
             self._page(
-                "<p>Request saved. The group will appear in your app as soon "
-                "as the sender is online. Keep using the app as normal.</p>"
+                f"<p>Request sent to <b>{creator}</b>. The group will appear "
+                "in your app in a few seconds.</p>"
+            )
+        else:
+            self._page(
+                f"<p>Request saved. <b>{creator}</b> is offline, so the group "
+                "will appear in your app when they are online. Keep your app "
+                "running.</p>"
             )
 
     def log_message(self, *args):
@@ -173,7 +215,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _email_config():
-    """(host, port, username, password) from config_email.json"""
+    """(host, port, username, password) from the email config file"""
     paths = (style.data_path(CONFIG_FILE), style.resource_path(CONFIG_FILE))
     path = next((p for p in paths if os.path.exists(p)), None)
     if not path:
@@ -234,7 +276,7 @@ def send_invite(parent, gid):
         f"{me} invited you to join '{group[0]}' on Nexo Lan Messenger.\n\n"
         "1. On your computer, open the app and log in.\n"
         f"2. On the same computer, click this link:\n{link}\n\n"
-        "The link works for one person, for 7 days."
+        f"The link works for one person, for {LIFETIME // 3600} hours."
     )
 
     result = {}
