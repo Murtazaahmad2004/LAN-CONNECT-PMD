@@ -35,6 +35,7 @@ from PIL import ImageTk
 from tkinter import simpledialog
 import customgroups
 import group_invite
+import netstatus
 
 # Optional spell checker:  pip install pyspellchecker
 try:
@@ -1985,12 +1986,84 @@ def home_page(user_email):
             apply_group_theme(w.top, gid)
 
     def create_group_clicked():
+        chosen = {"invite": None}  # (email, username)
+        before = set(win.winfo_children())
+
+        def find_cancel(widget):
+            for child in widget.winfo_children():
+                try:
+                    if str(child.cget("text")).strip().lower() == "cancel":
+                        return child
+                except tk.TclError:
+                    pass
+                found = find_cancel(child)
+                if found:
+                    return found
+            return None
+
+        def add_link():
+            """Cancel / Create Group ke upar 'Invite by email' link."""
+            for dlg in win.winfo_children():
+                if dlg in before or not isinstance(dlg, tk.Toplevel):
+                    continue
+                cancel = find_cancel(dlg)
+                if cancel is None:
+                    print("[INVITE] Cancel button nahi mila")
+                    return
+
+                row = cancel if cancel.master is dlg else cancel.master
+                while row.master is not dlg:
+                    row = row.master
+
+                link = tk.Label(
+                    dlg, text="✉  Invite by email", bg=style.BG,
+                    fg=style.ACCENT, cursor="hand2",
+                    font=(style.FONT, 11, "bold"),
+                )
+
+                def pick(_event, d=dlg, lbl=link):
+                    result = group_invite.ask_email(d)
+                    if result:
+                        chosen["invite"] = result
+                        lbl.config(text=f"✉  Invite: {result[0]}")
+                    try:
+                        d.grab_set()
+                    except tk.TclError:
+                        pass
+
+                link.bind("<Button-1>", pick)
+
+                if row.winfo_manager() == "grid":
+                    at = int(row.grid_info()["row"])
+                    for w in dlg.grid_slaves():
+                        r = int(w.grid_info()["row"])
+                        if r >= at:
+                            w.grid_configure(row=r + 1)
+                    link.grid(row=at, column=0, columnspan=10,
+                              sticky="w", padx=20, pady=6)
+                elif row.pack_info()["side"] == "bottom":
+                    link.pack(side="bottom", anchor="w", padx=20, pady=6,
+                              after=row)
+                else:
+                    link.pack(anchor="w", padx=20, pady=6, before=row)
+
+                dlg.update_idletasks()
+                dlg.geometry(f"{dlg.winfo_width()}x{dlg.winfo_height() + 45}")
+                return
+
+        def created(gid):
+            open_custom_group(gid)
+            if chosen["invite"]:
+                win.after(300, lambda: group_invite.send_invite(
+                    win, gid, chosen["invite"]))
+
+        win.after(100, add_link)
         customgroups.open_create_dialog(
             win,
             local_username,
             lambda: list(known_users.keys()),
             send_to_peer,
-            open_custom_group,
+            created,
         )
 
         # ---------- member nicknames (sirf is PC par) ----------
@@ -3353,6 +3426,8 @@ def home_page(user_email):
     ToolTip(bell_btn, "Notifications")
     add_separator("right")
 
+    netstatus.attach(win, "Nexo Lan Messenger", parent=top_menu_frame)
+    
     ensure_verified_column()
     state["email_verified"] = is_email_verified()
     refresh_bell()

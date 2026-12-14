@@ -46,7 +46,11 @@ def start(db, me, send_to_peer, refresh):
     global _server, _stop
     _ctx.update(db=db, me=me, send=send_to_peer, refresh=refresh)
     _sql("CREATE TABLE IF NOT EXISTS invites_sent (token TEXT PRIMARY KEY, "
-         "owner TEXT, gid TEXT, expires REAL, used_by TEXT)")
+         "owner TEXT, gid TEXT, expires REAL, used_by TEXT, invited TEXT)")
+    # purane database mein 'invited' column add karein
+    columns = [row[1] for row in _sql("PRAGMA table_info(invites_sent)")]
+    if "invited" not in columns:
+        _sql("ALTER TABLE invites_sent ADD COLUMN invited TEXT")
     _sql("CREATE TABLE IF NOT EXISTS invite_requests (token TEXT, me TEXT, "
          "creator TEXT, gid TEXT, expires REAL, PRIMARY KEY (token, me))")
 
@@ -66,6 +70,15 @@ def start(db, me, send_to_peer, refresh):
 def stop():
     _stop.set()
     _ctx.pop("me", None)
+
+
+def _registered_user(email):
+    """Is email wala registered username (register table), warna None."""
+    rows = _sql("SELECT firstname, lastname FROM register "
+                "WHERE lower(trim(email))=lower(?)", (email,))
+    if not rows:
+        return None
+    return " ".join(part for part in rows[0] if part).strip() or None
 
 
 def _deliver(token, creator):
@@ -112,12 +125,15 @@ def handle(msg):
     user, token = str(msg.get("from", "")), str(msg.get("token", ""))
     _log(f"Join request received from {user}")
     with _lock:
-        rows = _sql("SELECT gid, expires, used_by FROM invites_sent "
+        rows = _sql("SELECT gid, expires, used_by, invited FROM invites_sent "
                     "WHERE token=? AND owner=?", (token, _ctx.get("me")))
         if not rows or not user:
             _log("Ignored: this token was not created by this account")
             return True
-        gid, expires, used_by = rows[0]
+        gid, expires, used_by, invited = rows[0]
+        if user != invited:
+            _log("Ignored: this invite is for another user")
+            return True
         group = customgroups.get_group(gid)
         if not group:
             _log("Ignored: group not found")
@@ -127,7 +143,7 @@ def handle(msg):
         # dobara request = naye user ko group abhi nahi mila, phir bhejo
         resend = used_by == user and user in group[2]
         if not (first_time or resend):
-            _log("Ignored: link already used by someone else or expired")
+            _log("Ignored: link already used or expired")
             return True
 
         if not hasattr(customgroups, "add_members"):
@@ -200,14 +216,13 @@ class _Handler(BaseHTTPRequestHandler):
         creator = html.escape(invite["c"])
         if _deliver(invite["t"], invite["c"]):
             self._page(
-                f"<p>Request sent to <b>{creator}</b>. The group will appear "
-                "in your app in a few seconds.</p>"
+                f"<p>Request sent to <b>{creator}</b>. If this invite was "
+                "sent to your account, the group will appear shortly.</p>"
             )
         else:
             self._page(
-                f"<p>Request saved. <b>{creator}</b> is offline, so the group "
-                "will appear in your app when they are online. Keep your app "
-                "running.</p>"
+                f"<p>Request saved. <b>{creator}</b> is offline. Keep your "
+                "app running so the request can be sent again.</p>"
             )
 
     def log_message(self, *args):
@@ -240,11 +255,10 @@ def _email_config():
     return host, port, user, str(password).replace(" ", "")
 
 
-def send_invite(parent, gid):
-    group = customgroups.get_group(gid)
-    if not group or "me" not in _ctx:
-        return
-    me = _ctx["me"]
+def ask_email(parent):
+    """Email poochta aur check karta ha. (email, username) ya None."""
+    if "me" not in _ctx:
+        return None
 
     email = simpledialog.askstring(
         "Invite by email", "Email address:", parent=parent
@@ -256,6 +270,41 @@ def send_invite(parent, gid):
         messagebox.showerror("Invite", "Invalid email address.", parent=parent)
         return
 
+    # sirf registered user ko invite jaye
+    try:
+        invited = _registered_user(email)
+    except sqlite3.Error as e:
+        messagebox.showerror(
+            "Invite", f"Registered users check nahi ho saka:\n{e}",
+            parent=parent)
+        return
+    if not invited:
+        messagebox.showerror(
+            "Invite", "Please enter registered email address.", parent=parent)
+        return
+    if invited == _ctx["me"]:
+        messagebox.showinfo(
+            "Invite", "This is your personal email.", parent=parent)
+        return
+    return email, invited
+
+
+def send_invite(parent, gid, chosen=None):
+    """chosen = ask_email() ka result. Na ho to yahin poochta ha."""
+    group = customgroups.get_group(gid)
+    if not group or "me" not in _ctx:
+        return
+    me = _ctx["me"]
+
+    chosen = chosen or ask_email(parent)
+    if not chosen:
+        return
+    email, invited = chosen
+    if invited in group[2]:
+        messagebox.showinfo(
+            "Invite", f"{invited} pehle se group mein hai.", parent=parent)
+        return
+
     try:
         host, port, sender, password = _email_config()
     except (OSError, ValueError, AttributeError) as e:
@@ -263,8 +312,9 @@ def send_invite(parent, gid):
         return
 
     token = secrets.token_urlsafe(24)
-    _sql("INSERT INTO invites_sent VALUES (?,?,?,?,NULL)",
-         (token, me, gid, time.time() + LIFETIME))
+    _sql("INSERT INTO invites_sent (token, owner, gid, expires, used_by, "
+         "invited) VALUES (?,?,?,?,NULL,?)",
+         (token, me, gid, time.time() + LIFETIME, invited))
     query = urlencode({"t": token, "c": me, "g": gid, "n": group[0]})
     link = f"http://127.0.0.1:{HTTP_PORT}/join?{query}"
 
@@ -274,9 +324,9 @@ def send_invite(parent, gid):
     mail["To"] = email
     mail.set_content(
         f"{me} invited you to join '{group[0]}' on Nexo Lan Messenger.\n\n"
-        "1. On your computer, open the app and log in.\n"
+        f"1. On your computer, open the app and log in as {invited}.\n"
         f"2. On the same computer, click this link:\n{link}\n\n"
-        f"The link works for one person, for {LIFETIME // 3600} hours."
+        f"The link works only for your account, for {LIFETIME // 3600} hours."
     )
 
     result = {}

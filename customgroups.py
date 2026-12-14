@@ -303,7 +303,12 @@ def handle_incoming(local_user, msg):
         if local_user not in members:
             # I was removed (or the group was deleted)
             if existing and sender == existing[1]:
-                delete_group_local(gid)
+                # Delete only if my copy still lists me. If the row already
+                # lacks me, another app sharing this database (same-PC
+                # testing) has updated it, and deleting would destroy the
+                # creator's group.
+                if local_user in existing[2]:
+                    delete_group_local(gid)
                 return {"kind": "removed", "gid": gid, "name": existing[0]}
             return None
         if existing:
