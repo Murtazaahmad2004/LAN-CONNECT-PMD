@@ -10,3 +10,8 @@ __pycache__/
 *.pyc
 build/
 dist/
+
+# USER_MANUAL
+USER_MANUAL.md
+USER_MANUAL.pdf
+OFFLINE_MODE.md
