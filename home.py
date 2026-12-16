@@ -2590,7 +2590,7 @@ def home_page(user_email):
     def add_group_row():
         """'Groups  +' heading, then 'General Group' pinned below it."""
         head = tk.Frame(online_users_frame, bg=style.CARD)
-        head.pack(fill="x", padx=10, pady=(8, 2))
+        head.pack(fill="x", padx=10, pady=(4, 0))
 
         tk.Label(
             head,
@@ -2620,7 +2620,7 @@ def home_page(user_email):
         g_color = g_color or style.ACCENT
 
         row = tk.Frame(online_users_frame, bg=style.CARD)
-        row.pack(fill="x", padx=10, pady=(5, 2))
+        row.pack(fill="x", padx=10, pady=(0, 0))
 
         icon = make_group_icon(row, g_icon, g_color)
         icon.pack(side="left", padx=(0, 7))
@@ -2657,7 +2657,7 @@ def home_page(user_email):
             bg=style.CARD,
             fg=style.WHITE,
             anchor="w",
-        ).pack(fill="x", padx=10, pady=(8, 4))
+        ).pack(fill="x", padx=10, pady=(4, 0))
 
         visible_users = [
             user
@@ -2693,7 +2693,7 @@ def home_page(user_email):
             count = unread.get(username, 0)
 
             row = tk.Frame(online_users_frame, bg=style.CARD)
-            row.pack(fill="x", padx=10, pady=5)
+            row.pack(fill="x", padx=10, pady=0)
 
             tk.Label(
                 row,
@@ -2711,6 +2711,7 @@ def home_page(user_email):
                 fg=style.ACCENT if count else style.WHITE,
                 cursor="hand2",
                 anchor="w",
+                pady=0,
             )
             name_label.pack(side="left", fill="x", expand=True)
 
