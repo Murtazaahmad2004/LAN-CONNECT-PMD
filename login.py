@@ -21,6 +21,7 @@ CARD_WIDTH = 340
 
 def show_login():
     win = tk.Tk()
+    win.withdraw()
     win.title("Nexo Lan Messenger - Login")
 
     # ------------------------------------------------------------------
@@ -330,6 +331,7 @@ def show_login():
     entry_password.bind("<Key>", lambda e: show_error(""), add="+")
 
     win.focus_set()
+    win.deiconify()
     win.mainloop()
 
 
