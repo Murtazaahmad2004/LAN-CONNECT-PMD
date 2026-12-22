@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import style
 import netconfig
 import filestore
+import app_invite
 
 try:
     import winsound
@@ -296,7 +297,7 @@ def open_settings(user_email="", main_window=None, discovery=None, on_save=None)
     notebook.pack(fill="both", expand=True, padx=10, pady=(10, 6))
     tabs = {}
     for name in ("General", "Messaging", "Sound Events",
-                 "Network", "File Transfer"):
+                 "Network", "File Transfer", "Invite"):
         tabs[name] = tk.Frame(notebook, bg=style.BG)
         notebook.add(tabs[name], text=name)
 
@@ -1090,6 +1091,12 @@ def open_settings(user_email="", main_window=None, discovery=None, on_save=None)
 
     info_icon.bind("<Button-1>", lambda e: show_location_help())
     ft_refresh()
+
+    try:
+        app_invite.build_tab(tabs["Invite"], user_email, discovery,
+                             _local_user_name(user_email, discovery))
+    except Exception as e:
+        print("[INVITE] tab error:", e)
 
     def save():
         p = port.get().strip()

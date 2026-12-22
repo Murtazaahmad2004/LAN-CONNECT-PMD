@@ -35,6 +35,7 @@ from PIL import ImageTk
 from tkinter import simpledialog
 import customgroups
 import group_invite
+import app_invite
 import netstatus
 
 # Optional spell checker:  pip install pyspellchecker
@@ -2797,6 +2798,7 @@ def home_page(user_email):
 
     chat_started = message_service.start()
     group_invite.start(DB_NAME, local_username, send_to_peer, lambda: win.after(0, render_users))
+    app_invite.start(local_username, discovery)
 
     if not chat_started:
         messagebox.showwarning(
@@ -2988,6 +2990,7 @@ def home_page(user_email):
             pass
         
         group_invite.stop()
+        app_invite.stop()
                 
         sharedfiles.stop_sync()
         stop_tray()

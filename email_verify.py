@@ -1,85 +1,38 @@
+"""Sends e-mails through the online Apps Script (no password in the app)."""
 import json
-import os
 import secrets
-import smtplib
-import ssl
-from email.message import EmailMessage
+from urllib.request import Request, urlopen
 
-import style
-
-CONFIG_FILE = style.data_path("email_config.json")
 CODE_LIFETIME = 10 * 60        # code 10 minute tak valid
+VERIFY_URL = "https://script.google.com/macros/s/AKfycbxNWW5nnUyZ4J51mXaIe8ZVNbmc9in0E3F1MDbynkQHLjF9tEBHu5YcSWOkVSXsWDNHDA/exec"
 
-TEMPLATE = {
-    "smtp_host": "smtp.gmail.com",
-    "smtp_port": 587,
-    "username": "your_email@gmail.com",
-    "password": "your_gmail_app_password",
-    "sender_name": "Nexo LAN Messenger",
+ERRORS = {
+    "wait": "Please wait one minute and try again.",
+    "limit": "Today's email limit is finished. Try again tomorrow.",
+    "invalid": "The email address or link was not accepted.",
 }
 
 
 def load_config():
-    """Returns the SMTP settings, or None if they are not filled in yet."""
-    if not os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(TEMPLATE, f, indent=4)
-        return None
-
-    try:
-        with open(CONFIG_FILE, encoding="utf-8") as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
-        return None
-
-    if (not cfg.get("username") or not cfg.get("password")
-            or cfg["username"] == TEMPLATE["username"]):
-        return None
-    return cfg
+    """Kept for code that checks whether e-mail is set up."""
+    return {"url": VERIFY_URL}
 
 
 def generate_code():
     return f"{secrets.randbelow(1000000):06d}"
 
 
-def send_code(to_email, code):
-    """Sends the verification code. Raises an Exception with a readable
-    message when it fails."""
-    cfg = load_config()
-    if cfg is None:
-        raise RuntimeError(
-            "Email sending is not set up.\nFill in your email and app "
-            f"password in:\n{CONFIG_FILE}")
-
-    msg = EmailMessage()
-    msg["Subject"] = "Your Nexo LAN Messenger verification code"
-    msg["From"] = f'{cfg.get("sender_name", "Nexo LAN Messenger")} <{cfg["username"]}>'
-    msg["To"] = to_email
-    msg.set_content(
-        f"Your verification code is: {code}\n\n"
-        f"It is valid for {CODE_LIFETIME // 60} minutes.\n"
-        "If you did not try to register, ignore this email."
-    )
-
-    host = cfg.get("smtp_host", "smtp.gmail.com")
-    port = int(cfg.get("smtp_port", 587))
-    context = ssl.create_default_context()
-
+def post(data):
+    request = Request(VERIFY_URL, data=json.dumps(data).encode("utf-8"),
+                      headers={"Content-Type": "application/json"})
     try:
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, context=context, timeout=15) as s:
-                s.login(cfg["username"], cfg["password"])
-                s.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=15) as s:
-                s.starttls(context=context)
-                s.login(cfg["username"], cfg["password"])
-                s.send_message(msg)
-    except smtplib.SMTPAuthenticationError:
-        raise RuntimeError("Email login failed. Check the username and "
-                           "app password in email_config.json.")
-    except smtplib.SMTPRecipientsRefused:
-        raise RuntimeError("This email address was not accepted.")
-    except (smtplib.SMTPException, OSError) as e:
-        raise RuntimeError(f"Could not send the email. Check your internet "
-                           f"connection.\n({e})")
+        with urlopen(request, timeout=30) as reply:
+            answer = reply.read().decode("utf-8", "ignore").strip()
+    except OSError as e:
+        raise RuntimeError(f"Could not send the email.\n({e})")
+    if answer != "ok":
+        raise RuntimeError(ERRORS.get(answer, "The email could not be sent."))
+
+
+def send_code(to_email, code):
+    post({"type": "code", "email": to_email, "code": code})
