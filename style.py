@@ -35,6 +35,9 @@ def _installed_families():
     """Names of the fonts installed on this computer (lower case -> real name)."""
     try:
         probe = tk.Tk()
+        probe.attributes("-alpha", 0.0)          # invisible
+        probe.overrideredirect(True)             # title bar nahi
+        probe.geometry("1x1+-10000+-10000")      # screen se bahar
         probe.withdraw()
         try:
             return {name.lower(): name for name in tkfont.families(probe)}

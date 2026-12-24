@@ -5,7 +5,7 @@ a = Analysis(
     ['login.py'],
     pathex=[],
     binaries=[],
-    datas=[('logo.png', '.'), ('pmd_logo.png', '.'), ('VERSION.txt', '.'), ('fonts', 'fonts'), ('USER_MANUAL.md', '.'), ('USER_MANUAL.pdf', '.')],
+    datas=[('logo.png', '.'), ('pmd_logo.png', '.'), ('VERSION.txt', '.'), ('default_config.json', '.'), ('fonts', 'fonts'), ('USER_MANUAL.md', '.'), ('USER_MANUAL.pdf', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

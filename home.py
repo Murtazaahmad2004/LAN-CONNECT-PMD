@@ -934,6 +934,32 @@ class ToolTip:
                 pass
             self.tip = None
 
+def create_app_files(user_email, username):
+    """Login par zaroori files aur folder aik saath banata ha."""
+
+    def settings_file():
+        settings.save_settings(user_email, settings.load_settings(user_email))
+
+    def invite_file():
+        changes = {}
+        if not app_invite.load_config().get("script_url"):
+            try:
+                with open(style.resource_path("default_config.json"),
+                          encoding="utf-8-sig") as f:
+                    changes["script_url"] = json.load(f).get("script_url")
+            except (OSError, ValueError) as e:
+                print("[SETUP] default_config.json:", e)
+        app_invite.save_config(**changes)
+
+    def received_folder():
+        cfg = settings.load_settings(user_email)
+        os.makedirs(filestore.base_folder(cfg, username), exist_ok=True)
+
+    for step in (settings_file, invite_file, received_folder):
+        try:
+            step()
+        except Exception as e:
+            print(f"[SETUP] {step.__name__}: {e}")
 
 def home_page(user_email):
 
@@ -1011,6 +1037,7 @@ def home_page(user_email):
         local_username = user_email
 
     print("[HOME] Logged in user:", local_username)
+    create_app_files(user_email, local_username)
 
     # Diagnostic: shows exactly which database file the app is reading
     try:
@@ -2023,14 +2050,39 @@ def home_page(user_email):
                 )
 
                 def pick(_event, d=dlg, lbl=link):
-                    result = group_invite.ask_email(d)
-                    if result:
-                        chosen["invite"] = result
-                        lbl.config(text=f"✉  Invite: {result[0]}")
+                    result = group_invite.ask_email(d)  # OK / Cancel wali window
+                    if not result:  # Cancel
+                        try:
+                            d.grab_set()
+                        except tk.TclError:
+                            pass
+                        return
+
+                    chosen["invite"] = result
+                    lbl.config(text=f"✉  Invite: {result[0]}")
+
+                    def find_create(widget):
+                        for child in widget.winfo_children():
+                            try:
+                                text = str(child.cget("text")).lower()
+                            except tk.TclError:
+                                text = ""
+                            if "create" in text and hasattr(child, "invoke"):
+                                return child
+                            found = find_create(child)
+                            if found:
+                                return found
+                        return None
+
+                    button = find_create(d)
+                    if button is None:
+                        print("[INVITE] Create button nahi mila")
+                        return
                     try:
                         d.grab_set()
                     except tk.TclError:
                         pass
+                    button.invoke()  # group banega, phir invite send hogi
 
                 link.bind("<Button-1>", pick)
 
@@ -2065,6 +2117,7 @@ def home_page(user_email):
             lambda: list(known_users.keys()),
             send_to_peer,
             created,
+            allow_empty=lambda: chosen["invite"] is not None,
         )
 
         # ---------- member nicknames (sirf is PC par) ----------

@@ -3,6 +3,7 @@ lan_connect_project.db
 network_settings.json
 email_config.json
 invite_config.json
+default_config.json
 theme_pref.json
 shared_files/
 
