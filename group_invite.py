@@ -1,21 +1,18 @@
 import html
-import json
-import os
 import re
-import smtplib
 import secrets
 import sqlite3
 import threading
 import time
-from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tkinter import messagebox, simpledialog
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import customgroups
-import style
+import app_invite
 
-CONFIG_FILE = "email_config.json"
+import json
+import urllib.request
 
 HTTP_PORT = 8765
 LIFETIME = 24 * 60 * 60  # link 24 hours chalega
@@ -72,13 +69,15 @@ def stop():
     _ctx.pop("me", None)
 
 
-def _registered_user(email):
-    """Is email wala registered username (register table), warna None."""
-    rows = _sql("SELECT firstname, lastname FROM register "
-                "WHERE lower(trim(email))=lower(?)", (email,))
-    if not rows:
-        return None
-    return " ".join(part for part in rows[0] if part).strip() or None
+def _is_own_email(email):
+    """True = ye email isi user ki ha (local register table)."""
+    try:
+        rows = _sql("SELECT firstname, lastname FROM register "
+                    "WHERE lower(trim(email))=lower(?)", (email,))
+    except sqlite3.Error:
+        return False
+    return any(" ".join(p for p in row if p).strip() == _ctx["me"]
+               for row in rows)
 
 
 def _deliver(token, creator):
@@ -131,7 +130,7 @@ def handle(msg):
             _log("Ignored: this token was not created by this account")
             return True
         gid, expires, used_by, invited = rows[0]
-        if user != invited:
+        if invited and user != invited:
             _log("Ignored: this invite is for another user")
             return True
         group = customgroups.get_group(gid)
@@ -229,34 +228,8 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def _email_config():
-    """(host, port, username, password) from the email config file"""
-    paths = (style.data_path(CONFIG_FILE), style.resource_path(CONFIG_FILE))
-    path = next((p for p in paths if os.path.exists(p)), None)
-    if not path:
-        raise ValueError(f"{CONFIG_FILE} not found.")
-
-    with open(path, encoding="utf-8-sig") as f:
-        data = {k.lower(): v for k, v in json.load(f).items()}
-
-    def pick(*names, default=None):
-        return next((data[n] for n in names if data.get(n)), default)
-
-    user = pick("username", "email", "sender_email", "sender", "smtp_user", "user")
-    password = pick("app_password", "password", "smtp_password", "pass")
-    if not user or not password:
-        raise ValueError(
-            f"Username / app password not found in {CONFIG_FILE}.\n"
-            f"Keys in file: {', '.join(data)}"
-        )
-    host = pick("smtp_server", "smtp_host", "host", "server",
-                default="smtp.gmail.com")
-    port = int(pick("smtp_port", "port", default=587))
-    return host, port, user, str(password).replace(" ", "")
-
-
 def ask_email(parent):
-    """Email poochta aur check karta ha. (email, username) ya None."""
+    """Email poochta ha. (email, "") ya None."""
     if "me" not in _ctx:
         return None
 
@@ -270,23 +243,11 @@ def ask_email(parent):
         messagebox.showerror("Invite", "Invalid email address.", parent=parent)
         return
 
-    # sirf registered user ko invite jaye
-    try:
-        invited = _registered_user(email)
-    except sqlite3.Error as e:
-        messagebox.showerror(
-            "Invite", f"Registered users check nahi ho saka:\n{e}",
-            parent=parent)
-        return
-    if not invited:
-        messagebox.showerror(
-            "Invite", "Please enter registered email address.", parent=parent)
-        return
-    if invited == _ctx["me"]:
+    if _is_own_email(email):
         messagebox.showinfo(
             "Invite", "This is your personal email.", parent=parent)
         return
-    return email, invited
+    return email, ""
 
 
 def send_invite(parent, gid, chosen=None):
@@ -300,17 +261,6 @@ def send_invite(parent, gid, chosen=None):
     if not chosen:
         return
     email, invited = chosen
-    if invited in group[2]:
-        messagebox.showinfo(
-            "Invite", f"{invited} pehle se group mein hai.", parent=parent)
-        return
-
-    try:
-        host, port, sender, password = _email_config()
-    except (OSError, ValueError, AttributeError) as e:
-        messagebox.showerror("Email settings", str(e), parent=parent)
-        return
-
     token = secrets.token_urlsafe(24)
     _sql("INSERT INTO invites_sent (token, owner, gid, expires, used_by, "
          "invited) VALUES (?,?,?,?,NULL,?)",
@@ -318,29 +268,27 @@ def send_invite(parent, gid, chosen=None):
     query = urlencode({"t": token, "c": me, "g": gid, "n": group[0]})
     link = f"http://127.0.0.1:{HTTP_PORT}/join?{query}"
 
-    mail = EmailMessage()
-    mail["Subject"] = f"{me} invited you to the group '{group[0]}'"
-    mail["From"] = sender
-    mail["To"] = email
-    mail.set_content(
-        f"{me} invited you to join '{group[0]}' on Nexo Lan Messenger.\n\n"
-        f"1. On your computer, open the app and log in as {invited}.\n"
-        f"2. On the same computer, click this link:\n{link}\n\n"
-        f"The link works only for your account, for {LIFETIME // 3600} hours."
-    )
-
+    data = {"type": "group", "email": email, "me": me, "group": group[0],
+            "invited": invited, "link": link}
     result = {}
 
     def worker():
         try:
-            ssl_port = port == 465
-            server = smtplib.SMTP_SSL if ssl_port else smtplib.SMTP
-            with server(host, port, timeout=20) as smtp:
-                if not ssl_port:
-                    smtp.starttls()
-                smtp.login(sender, password)
-                smtp.send_message(mail)
+            cfg = app_invite.load_config()
+            url = (cfg.get("script_url") or cfg.get("verify_url")
+                   or cfg.get("VERIFY_URL"))
+            if not url:
+                raise RuntimeError("script_url is missing in invite_config.json")
+            req = urllib.request.Request(
+                url, data=json.dumps(data).encode(),
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                answer = r.read().decode().strip()
+            _log(f"Email script reply: {answer[:100]!r}")
+            if answer != "ok":
+                result["error"] = f"Email script replied: {answer[:100]}"
         except Exception as e:
+            _log(f"Invite email error: {e}")
             result["error"] = str(e)
 
     thread = threading.Thread(target=worker, daemon=True)

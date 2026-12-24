@@ -1,16 +1,3 @@
-"""Invite by email + build sharing for NEXO LAN Messenger.
-
-While the app runs it serves the build over HTTP on the LAN:
-    /download      -> downloads the zip in the browser (also used by updates)
-    /save          -> saves the zip into the folder selected with "Browse"
-    /version.json  -> version information
-
-The invitation e-mail holds a link. If a save folder is selected, clicking it
-saves the zip into that folder (a folder of this PC or a shared folder).
-
-Private data is never shared: email_config.json, the database, logs and other
-user files are left out of the zip.
-"""
 import hashlib
 import json
 import os
@@ -32,6 +19,7 @@ BUILD_PORT = 8766            # group_invite.py uses 8765, the chat uses 37021
 PORT_TRIES = 10
 CONFIG_NAME = "invite_config.json"
 CHUNK = 256 * 1024
+VERSION_URL = "https://github.com/Murtazaahmad2004/LAN-CONNECT-PMD/releases/latest/download/version.json"
 
 EMAIL_RE = re.compile(r"[^@\s,;<>\"']+@[^@\s,;<>\"']+\.[^@\s,;<>\"']+")
 
@@ -345,9 +333,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._home()
         elif route == "/version.json":
             self._version()
-        elif route == "/save":
-            self._save()
-        elif route in ("/download", "/download.zip"):
+        elif route in ("/download", "/download.zip", "/save"):
             self._download()
         else:
             self._page(404, "<p>Page not found.</p>")
@@ -363,18 +349,6 @@ class _Handler(BaseHTTPRequestHandler):
         info = {"app": APP_NAME, "version": build_version(),
                 "host": _ctx.get("me") or ""}
         self._reply(200, json.dumps(info), "application/json")
-
-    def _save(self):
-        if self.command == "HEAD":
-            self._page(200, "")
-            return
-        try:
-            target = save_to_selected_folder()
-        except (RuntimeError, OSError) as e:
-            self._page(503, f"<p>Save failed: {escape(str(e))}</p>")
-            return
-        _log(f"Saved to {target}")
-        self._page(200, f"<p>File saved in:<br>{escape(target)}</p>")
 
     def _download(self):
         try:
@@ -446,11 +420,8 @@ def lan_link(path="/download"):
 
 def invite_link():
     """Link written into the e-mail."""
-    if save_folder():
-        return lan_link("/save")
     public = (load_config().get("public_url") or "").strip()
     return public or lan_link("/download")
-
 
 # ----------------------------------------------------------------------
 # E-mail
@@ -527,8 +498,8 @@ def check_updates(discovery=None, timeout=1.5):
     mine = version_tuple(app_version())
     sources = []
     cfg = load_config()
-    if (cfg.get("version_url") or "").strip():
-        sources.append(("version_url", cfg["version_url"].strip(), None))
+    url = (cfg.get("version_url") or VERSION_URL).strip()
+    sources.append(("GitHub", url, None))
 
     discovery = discovery or _ctx.get("discovery")
     me = _ctx.get("me")
@@ -785,16 +756,20 @@ def build_tab(tab, user_email="", discovery=None, local_username=""):
             parent=tab.winfo_toplevel(), title="Select save location")
         if not folder:
             return
-        save_config(save_dir=os.path.normpath(folder))   # only remembers it
+        save_config(save_dir=os.path.normpath(folder))
         refresh_build_info()
-        say("Save location selected.")
+        say("Saving a copy of the build...")
 
-    style.make_button(link_row, "Browse", browse_location, kind="secondary",
-                      width=8).pack(side="left")
+        def worker():
+            try:
+                target = save_to_selected_folder()
+            except (RuntimeError, OSError) as e:
+                error = str(e)
+                ui(lambda: say(f"Save failed: {error}", True))
+            else:
+                ui(lambda: say(f"Copy saved: {target}"))
 
-    tk.Label(page, textvariable=source_var, bg=style.BG, fg=style.MUTED,
-             font=style.ui_font(9), justify="left", anchor="w",
-             wraplength=720).pack(anchor="w", padx=28, pady=(2, 0))
+        threading.Thread(target=worker, daemon=True).start()
 
     def choose_zip():
         path = filedialog.askopenfilename(

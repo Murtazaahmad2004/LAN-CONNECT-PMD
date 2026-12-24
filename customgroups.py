@@ -421,7 +421,7 @@ def open_members_dialog(parent, local_user, gid, send_json, on_changed):
 
 # ------------------------------------------------------------- create dialog
 def open_create_dialog(parent, local_user, get_candidates, send_json,
-                       on_created):
+                       on_created, allow_empty=None):
     dept_map = departments()
     my_dept = dept_map.get(local_user, "")
     names = sorted((set(get_candidates()) | set(dept_map)) - {local_user},
@@ -477,7 +477,7 @@ def open_create_dialog(parent, local_user, get_candidates, send_json,
         if not name:
             error.config(text="Enter a group name.")
             return
-        if not chosen:
+        if not chosen and not (allow_empty and allow_empty()):
             error.config(text="Select at least one member.")
             return
 
