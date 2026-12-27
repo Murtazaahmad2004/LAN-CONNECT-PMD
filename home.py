@@ -34,6 +34,8 @@ import email_verify
 from PIL import ImageTk
 from tkinter import simpledialog
 import customgroups
+import groupfiles
+import scrolling
 import group_invite
 import app_invite
 import netstatus
@@ -409,7 +411,7 @@ class MessageService:
 
         return False
 
-    def send_file(self, receiver, path, tracker=None):
+    def send_file(self, receiver, path, tracker=None, group=""):
         """Sends one file. Returns (status, detail, id), see filetransfer."""
         peer = self.find_peer(receiver)
 
@@ -420,7 +422,8 @@ class MessageService:
         ports = [port] + [
             p for p in range(CHAT_PORT, CHAT_PORT + PORT_TRIES) if p != port
         ]
-        return filetransfer.send_file(ip, ports, self.username, receiver, path, tracker)
+        return filetransfer.send_file(ip, ports, self.username, receiver, path,
+                                      tracker, group)
 
     def stop(self):
         self.running = False
@@ -623,6 +626,14 @@ class ChatView(tk.Frame):
         self.canvas.yview_moveto(1.0)
 
     # ---- public API
+    def clear(self):
+        """Removes every bubble from the screen."""
+        for child in self.inner.winfo_children():
+            child.destroy()
+        self._bubbles, self._separators, self._last_day = [], [], None
+        self.update_idletasks()
+        self.canvas.yview_moveto(0)
+
     def set_font(self, size):
         self.font_size = size
         for text_label, time_label in self._bubbles:
@@ -1732,7 +1743,14 @@ def home_page(user_email):
             f"📎 {saved['name']} ({filetransfer.human_size(saved['size'])})"
             f"\nSaved to: {os.path.dirname(saved['path'])}"
         )
-        on_incoming_message(saved["sender"], text, saved["id"] or None, kind="file")
+        group_msg = groupfiles.incoming_message(local_username, saved, text)
+        if group_msg is None:
+            on_incoming_message(saved["sender"], text, saved["id"] or None,
+                                kind="file")
+        elif group_msg["type"] == "group_msg":
+            on_group_event(group_msg)
+        else:
+            on_cgroup_event(group_msg)
 
         if filestore.is_image(saved["name"]) and filestore.wants_preview(cfg):
             try:
@@ -1828,7 +1846,18 @@ def home_page(user_email):
             parent=win, title=f"Send files to {receiver}"
         )
 
-        if paths:
+        if not paths:
+            return
+
+        names = "\n".join(os.path.basename(p) for p in paths[:10])
+        if len(paths) > 10:
+            names += f"\n... and {len(paths) - 10} more"
+
+        if messagebox.askyesno(
+            "Confirm Send",
+            f"Send {len(paths)} file(s) to {receiver}?\n\n{names}",
+            parent=win,
+        ):
             threading.Thread(
                 target=send_files_worker, args=(receiver, list(paths)), daemon=True
             ).start()
@@ -2400,19 +2429,20 @@ def home_page(user_email):
         dlg.title(f"{gname} - Settings")
         dlg.configure(bg=style.BG)
         dlg.transient(win)
-        dlg.resizable(False, False)
+        dlg.resizable(False, True)
         style.center_window(dlg, 460, 600)
 
         def card_bg():
             return (getattr(dlg, "_pal", None)
                     or (style.BG, style.CARD, style.ACCENT))[1]
 
-        tk.Label(dlg, text="Group Settings", font=(style.FONT, 16, "bold"),
+        body = scrolling.area(dlg, style.BG)
+        tk.Label(body, text="Group Settings", font=(style.FONT, 16, "bold"),
                  bg=style.BG, fg=style.WHITE).pack(anchor="w", padx=22,
                                                    pady=(18, 8))
 
         # ---- live preview
-        preview = tk.Frame(dlg, bg=style.CARD)
+        preview = tk.Frame(body, bg=style.CARD)
         preview.pack(fill="x", padx=22)
 
         def refresh():
@@ -2429,10 +2459,10 @@ def home_page(user_email):
             lbl_name._no_gicon = True
             lbl_name.pack(side="left")
         # ---- icons
-        tk.Label(dlg, text="Group icon", font=(style.FONT, 10, "bold"),
+        tk.Label(body, text="Group icon", font=(style.FONT, 10, "bold"),
                  bg=style.BG, fg=style.WHITE).pack(anchor="w", padx=22,
                                                    pady=(18, 6))
-        tiles = tk.Frame(dlg, bg=style.BG)
+        tiles = tk.Frame(body, bg=style.BG)
         tiles.pack(anchor="w", padx=19)
 
         def draw_tiles():
@@ -2452,10 +2482,10 @@ def home_page(user_email):
                     w.bind("<Button-1>", lambda e, k=key: pick_icon(k))
 
         # ---- colours
-        tk.Label(dlg, text="Theme colour", font=(style.FONT, 10, "bold"),
+        tk.Label(body, text="Theme colour", font=(style.FONT, 10, "bold"),
                  bg=style.BG, fg=style.WHITE).pack(anchor="w", padx=22,
                                                    pady=(18, 6))
-        swatches = tk.Frame(dlg, bg=style.BG)
+        swatches = tk.Frame(body, bg=style.BG)
         swatches.pack(anchor="w", padx=19)
 
         def draw_swatches():
@@ -2471,7 +2501,7 @@ def home_page(user_email):
                 s.bind("<Button-1>", lambda e, h=hexcol: pick_color(h))
                 ToolTip(s, cname)
 
-        d = tk.Label(dlg, text="Use default theme colour", bg=style.BG,
+        d = tk.Label(body, text="Use default theme colour", bg=style.BG,
                      fg=style.ACCENT, cursor="hand2",
                      font=(style.FONT, 9, "underline"))
         d.pack(anchor="w", padx=22, pady=(8, 0))
@@ -2479,7 +2509,7 @@ def home_page(user_email):
         
         group = None if gid == "general" else customgroups.get_group(gid)
         if group and group[1] == local_username:  # sirf creator
-            inv = tk.Label(dlg, text="✉  Invite by email", bg=style.BG,
+            inv = tk.Label(body, text="✉  Invite by email", bg=style.BG,
                            fg=style.ACCENT, cursor="hand2",
                            font=(style.FONT, 11, "bold"))
             inv.pack(anchor="w", padx=22, pady=(12, 0))
@@ -2521,7 +2551,8 @@ def home_page(user_email):
                 apply_group_theme(top, gid)
                 
         btns = tk.Frame(dlg, bg=style.BG)
-        btns.pack(side="bottom", fill="x", padx=22, pady=16)
+        btns.pack(side="bottom", fill="x", padx=22, pady=16,
+                  before=body.outer)     # buttons stay visible
         style.make_button(btns, "Save", save, kind="primary",
                           width=10).pack(side="right", padx=(6, 0))
         style.make_button(btns, "Reset", reset, kind="secondary",
@@ -2849,6 +2880,7 @@ def home_page(user_email):
         on_cgroup=on_cgroup_event,
     )
 
+    groupfiles.init(message_service, DB_NAME)
     chat_started = message_service.start()
     group_invite.start(DB_NAME, local_username, send_to_peer, lambda: win.after(0, render_users))
     app_invite.start(local_username, discovery)

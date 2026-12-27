@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 from contextlib import contextmanager
+import scrolling
 import style
 import netconfig
 import filestore
@@ -285,7 +286,7 @@ def open_settings(user_email="", main_window=None, discovery=None, on_save=None)
     # Tall enough for every tab (no scrolling), but never taller than the screen
     height = min(650, win.winfo_screenheight() - 90)
     style.center_window(win, 850, int(height))
-    win.minsize(700, min(600, height))
+    win.minsize(700, min(420, height))
     win.configure(bg=style.BG)
     style.setup_ttk(win)
 
@@ -298,8 +299,10 @@ def open_settings(user_email="", main_window=None, discovery=None, on_save=None)
     tabs = {}
     for name in ("General", "Messaging", "Sound Events",
                  "Network", "File Transfer", "Invite"):
-        tabs[name] = tk.Frame(notebook, bg=style.BG)
-        notebook.add(tabs[name], text=name)
+        page = tk.Frame(notebook, bg=style.BG)
+        notebook.add(page, text=name)
+        # the Invite tab already has its own scroll bar
+        tabs[name] = page if name == "Invite" else scrolling.area(page, style.BG)
 
     def heading(tab, title):
         tk.Label(tab, text=title, font=style.ui_font(17, True), bg=style.BG,

@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from tkinter import messagebox
 
+import groupfiles
 import style
 import uikit as ui
 
@@ -520,10 +521,12 @@ class GroupWindow:
         self.subtitle, actions = ui.window_header(
             self.top, name, self._member_text(len(members)))
         ui.header_button(actions, "Members", self.show_members)
+        ui.header_button(actions, "🗑 Delete chat", self.delete_chat)
 
         # ---- composer (packed before the chat so it stays visible)
         self.box, self.status = ui.build_composer(
             self.top, font_size, f"Message {name}...", self.send)
+        groupfiles.add_button(self.box, self.attach_files)
 
         # ---- messages
         self.view = chat_view_cls(self.top, font_size)
@@ -543,7 +546,8 @@ class GroupWindow:
         shown = text if is_me else f"{sender}\n{text}"
         when = _local(ts)
         self.view.add_message(shown, when.strftime("%I:%M %p"), is_me,
-                              day=when.date())
+                              day=when.date(),
+                              actions=groupfiles.actions(self.top, text))
 
     def send(self):
         text = self.box.value()
@@ -584,6 +588,38 @@ class GroupWindow:
                 pass
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def delete_chat(self):
+        if not messagebox.askyesno(
+                "Delete chat",
+                "Delete the whole chat history of this group on this PC?\n"
+                "Other members keep their copy. This cannot be undone.",
+                icon="warning", parent=self.top):
+            return
+        try:
+            _run("DELETE FROM custom_group_messages WHERE group_id = ?",
+                 (self.gid,))
+        except sqlite3.Error as e:
+            messagebox.showerror("Database Error", str(e), parent=self.top)
+            return
+        self.view.clear()
+        groupfiles.delete_files(self.top, self.local, self.gid)
+        ui.set_status(self.status, "Chat history deleted.")
+
+    def attach_files(self):
+        group = get_group(self.gid)
+        if not group:
+            return
+
+        def sent(uid, text):
+            _run("INSERT OR IGNORE INTO custom_group_messages "
+                 "(group_id, sender, message, msg_uid) VALUES (?, ?, ?, ?)",
+                 (self.gid, self.local, text, uid))
+            if self.top.winfo_exists():
+                self._show(self.local, text)
+
+        groupfiles.send_files(self, self.local, self.gid, group[0],
+                              group[2], sent)
 
     def show_members(self):
         open_members_dialog(self.top, self.local, self.gid, self.send_json,

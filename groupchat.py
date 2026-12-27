@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from tkinter import messagebox
 
+import groupfiles
 import style
 import uikit as ui
 
@@ -316,10 +317,12 @@ class GroupWindow:
         ui.header_button(actions, "＋ Add", self.add_members_dialog, "primary")
         ui.header_button(actions, "Remove", self.remove_dialog)
         ui.header_button(actions, "Leave", self.leave_group)
+        ui.header_button(actions, "🗑 Delete chat", self.delete_chat)
 
         # ---- composer (packed before the chat so it stays visible)
         self.input, self.status = ui.build_composer(
             top, font_size, f"Message {GROUP_NAME}...", self.send)
+        groupfiles.add_button(self.input, self.attach_files)
 
         # ---- messages
         self.chat = chat_view_cls(top, font_size)
@@ -376,7 +379,8 @@ class GroupWindow:
             return
         is_me = sender == self.me
         shown = text if is_me else f"{sender}\n{text}"
-        self.chat.add_message(shown, time_text, is_me, day=moment.date())
+        self.chat.add_message(shown, time_text, is_me, day=moment.date(),
+                              actions=groupfiles.actions(self.top, text))
 
     def sync_new(self):
         """Shows every saved message that is not on the screen yet and updates
@@ -394,7 +398,34 @@ class GroupWindow:
     def on_members_changed(self):
         self.sync_new()
 
+    # ---------------- delete history ----------------
+    def delete_chat(self):
+        if not messagebox.askyesno(
+                "Delete chat",
+                "Delete the whole chat history of this group on this PC?\n"
+                "Other members keep their copy. This cannot be undone.",
+                icon="warning", parent=self.top):
+            return
+        try:
+            _q("DELETE FROM group_messages WHERE viewer=? AND group_id=?",
+               (self.me, GROUP_ID))
+        except sqlite3.Error as e:
+            messagebox.showerror("Database Error", str(e), parent=self.top)
+            return
+        self.chat.clear()
+        groupfiles.delete_files(self.top, self.me, GROUP_ID)
+        ui.set_status(self.status, "Chat history deleted.")
+
     # ---------------- sending ----------------
+    def attach_files(self):
+        def sent(uid, text):
+            save_message(self.me, uid, self.me, text)
+            if self.top.winfo_exists():
+                self.sync_new()
+
+        groupfiles.send_files(self, self.me, GROUP_ID, GROUP_NAME,
+                              get_members(self.me), sent)
+
     def send(self):
         text = self.input.value()
         if not text:

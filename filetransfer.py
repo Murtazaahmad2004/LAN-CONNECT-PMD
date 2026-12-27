@@ -32,7 +32,7 @@ def _read_line(sock, limit=64):
 
 
 # ------------------------------------------------------------------ sending
-def send_file(ip, ports, sender, receiver, path, tracker=None):
+def send_file(ip, ports, sender, receiver, path, tracker=None, group=""):
     """Sends one file.  Returns (status, detail, transfer_id).
 
     status: "sent" | "declined" | "skipped" | "cancelled" | "offline" | "error"
@@ -52,7 +52,7 @@ def send_file(ip, ports, sender, receiver, path, tracker=None):
 
     header = json.dumps({
         "type": "file", "id": transfer_id, "from": sender, "to": receiver,
-        "name": os.path.basename(path), "size": size,
+        "name": os.path.basename(path), "size": size, "group": group,
     }).encode("utf-8") + b"\n"
 
     last_error = "Could not connect to the other computer."
@@ -197,4 +197,5 @@ def receive_file(conn, header, leftover, decide, resolve, begin=None):
     if not ok:
         return None
     return {"sender": sender, "name": os.path.basename(path), "size": size,
-            "path": path, "id": str(header.get("id", ""))}
+            "path": path, "id": str(header.get("id", "")),
+            "group": str(header.get("group") or "")}

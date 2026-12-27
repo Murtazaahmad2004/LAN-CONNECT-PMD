@@ -419,9 +419,11 @@ def lan_link(path="/download"):
 
 
 def invite_link():
-    """Link written into the e-mail."""
-    public = (load_config().get("public_url") or "").strip()
-    return public or lan_link("/download")
+    """Returns the public GitHub Release download link for invitations."""
+    return (
+        "https://github.com/Murtazaahmad2004/"
+        "LAN-CONNECT-PMD/releases/latest/download/nexo.zip"
+    )
 
 # ----------------------------------------------------------------------
 # E-mail

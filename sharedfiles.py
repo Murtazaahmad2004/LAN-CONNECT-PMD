@@ -865,6 +865,14 @@ class SharedFilesWindow:
             parent=self.top, title="Select files to share with everyone")
         if not paths:
             return
+        names = "\n".join(os.path.basename(p) for p in paths[:10])
+        if len(paths) > 10:
+            names += f"\n... and {len(paths) - 10} more"
+        if not messagebox.askyesno(
+                "Confirm Share",
+                f"Share {len(paths)} file(s) with everyone?\n\n{names}",
+                parent=self.top):
+            return
         self.status.config(text="Uploading...")
         self.show_progress(True, cancellable=False)
 
