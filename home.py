@@ -35,6 +35,7 @@ from PIL import ImageTk
 from tkinter import simpledialog
 import customgroups
 import groupfiles
+import msgdelete
 import scrolling
 import group_invite
 import app_invite
@@ -250,6 +251,7 @@ class MessageService:
                 "group_sync",
                 "cgroup_msg",
                 "cgroup_sync",
+                msgdelete.TYPE,
             ):
                 return
 
@@ -257,6 +259,13 @@ class MessageService:
                 # Message is for another copy of the app on this PC.
                 # We answer "NO" (in finally) so the sender tries the next port.
                 print("[CHAT] Message receiver does not match.")
+                return
+
+            if msg.get("type") == msgdelete.TYPE:
+                # "OK" only after it is done, otherwise the sender tries again
+                msgdelete.handle_incoming(self.username, msg)
+                accepted = True
+                conn.sendall(b"OK\n")
                 return
 
             if msg.get("type") in ("share_list", "share_get", "share_notify"):
@@ -309,7 +318,13 @@ class MessageService:
                 print(f"[CHAT] Message received from {sender}: {message}")
                 self.on_message(sender, message, uid)
 
-        except (OSError, ValueError, UnicodeDecodeError, TypeError) as e:
+        except (
+            OSError,
+            ValueError,
+            UnicodeDecodeError,
+            TypeError,
+            sqlite3.Error,
+        ) as e:
             print("[CHAT] Receive error:", e)
 
         finally:
@@ -1025,6 +1040,7 @@ def home_page(user_email):
     sharedfiles.init(DB_NAME)
     groupchat.init(DB_NAME)
     customgroups.init(DB_NAME)
+    msgdelete.init(DB_NAME)
 
     conn = sqlite3.connect(DB_NAME)
     try:
@@ -1867,6 +1883,8 @@ def home_page(user_email):
         print(f"[HOME] Incoming message from {sender}: {message}")
 
         try:
+            if msgdelete.is_deleted(local_username, sender, uid):
+                return
             save_message(sender, local_username, message, uid)
         except sqlite3.Error as e:
             print("[DATABASE] Incoming save error:", e)
@@ -2881,7 +2899,35 @@ def home_page(user_email):
     )
 
     groupfiles.init(message_service, DB_NAME)
+
+    def refresh_after_delete(scope, key):
+        if scope == "chat":
+            conv = active_chat["conversation"]
+            if active_chat["username"] == key and conv is not None:
+                if conv.winfo_exists():
+                    conv.clear()
+                    for sender, message, ts in get_chat_history(local_username, key):
+                        append_message(sender, message, ts)
+        else:
+            group_win = (
+                groupchat.window_open()
+                if scope == "general"
+                else customgroups.get_window(key)
+            )
+            if group_win:
+                group_win.reload()
+        history_viewer.refresh_open()
+
+    def on_messages_deleted(scope, key):
+        try:
+            win.after(0, refresh_after_delete, scope, key)
+        except (tk.TclError, RuntimeError):
+            pass
+
+    msgdelete.clear_listeners()
+    msgdelete.on_change(on_messages_deleted)
     chat_started = message_service.start()
+    msgdelete.start(message_service.send_json, local_username)
     group_invite.start(DB_NAME, local_username, send_to_peer, lambda: win.after(0, render_users))
     app_invite.start(local_username, discovery)
 
@@ -3079,6 +3125,8 @@ def home_page(user_email):
                 
         sharedfiles.stop_sync()
         stop_tray()
+
+        msgdelete.stop()
 
         if message_service is not None:
             message_service.stop()

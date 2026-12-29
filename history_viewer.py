@@ -10,6 +10,9 @@ import uuid
 from datetime import datetime, timezone
 from tkinter import filedialog, messagebox, ttk
 
+import groupfiles
+import msgdelete
+
 try:
     import style
 except ImportError:          # sirf standalone testing ke liye
@@ -33,6 +36,15 @@ def open_history(parent, db_path, local_username, select=None):
         pass
     _open_window = HistoryWindow(parent, db_path, local_username, select)
     return _open_window
+
+
+def refresh_open():
+    """Redraws the History window if it is open."""
+    try:
+        if _open_window is not None and _open_window.top.winfo_exists():
+            _open_window.refresh()
+    except tk.TclError:
+        pass
 
 
 # --------------------------------------------------------------------------
@@ -97,6 +109,9 @@ class HistoryWindow:
         self.db_path, self.me = db_path, me
         self.current = None
         self.matches, self.match_pos = [], -1
+        self.convs = {}        # tree id -> (scope, key, title)
+        self.picked = set()    # row ids selected for deleting
+        self.rows = {}         # row id -> row of the open conversation
 
         # theme colours (app ki current theme se)
         self.BG = _col("BG", "#f0f0f0")
@@ -146,6 +161,7 @@ class HistoryWindow:
             conn.close()
 
     def db_contacts(self, query=""):
+        """[(tree id, scope, key, title)]: people first, then the groups."""
         sql = ("SELECT peer FROM ("
                " SELECT CASE WHEN sender=? THEN receiver ELSE sender END AS peer,"
                " message FROM messages WHERE sender=? OR receiver=?)")
@@ -154,17 +170,30 @@ class HistoryWindow:
             sql += " WHERE peer LIKE ? OR message LIKE ?"
             args += [f"%{query}%", f"%{query}%"]
         sql += " GROUP BY peer ORDER BY peer COLLATE NOCASE"
-        return [r[0] for r in self.q(sql, args)]
+        found = [("u:" + r[0], "chat", r[0], r[0]) for r in self.q(sql, args)]
 
-    def db_messages(self, peer):
-        return self.q(
-            "SELECT timestamp, sender, message FROM messages "
-            "WHERE (sender=? AND receiver=?) OR (sender=? AND receiver=?) "
-            "ORDER BY id ASC", (self.me, peer, peer, self.me))
+        groups = [("general", "general", "General Group")]
+        try:
+            for gid, name, members in self.q(
+                    "SELECT group_id, name, members FROM custom_groups "
+                    "ORDER BY name COLLATE NOCASE"):
+                if self.me in json.loads(members):
+                    groups.append(("group", gid, name))
+        except sqlite3.Error:
+            pass
+        for scope, key, title in groups:
+            if query and query.lower() not in title.lower() and not any(
+                    query.lower() in r[3].lower()
+                    for r in msgdelete.rows(self.me, scope, key)):
+                continue
+            found.append(("g:" + key, scope, key, title))
+        return found
 
-    def db_delete(self, peer):
-        self.q("DELETE FROM messages WHERE (sender=? AND receiver=?) "
-               "OR (sender=? AND receiver=?)", (self.me, peer, peer, self.me))
+    def db_messages(self, iid):
+        """[(timestamp, sender, message)] of one conversation."""
+        scope, key, _title = self.convs[iid]
+        return [(ts, sender, text) for _i, _u, sender, text, ts, _k
+                in msgdelete.rows(self.me, scope, key)]
 
     # ---------------- UI ----------------
     def build_toolbar(self):
@@ -200,7 +229,7 @@ class HistoryWindow:
         btn("💾", self.export_chat, "Save / Export current chat")
         sep()
         btn("📋", self.copy_text, "Copy selected text (or whole chat)")
-        btn("🗑", self.delete_chat, "Delete history of selected contact")
+        btn("🗑", self.delete_chat, "Delete whole history (this PC only)")
 
         right = tk.Frame(bar, bg=self.CARD)
         right.pack(side="right", padx=10)
@@ -262,7 +291,12 @@ class HistoryWindow:
                         lmargin1=64, lmargin2=64, spacing3=6)
         t.tag_configure("match", background="#fff176", foreground="#000000")
         t.tag_configure("cur", background="#ff9800", foreground="#000000")
+        t.tag_configure("pick", font=(self.FONT, 13), foreground=self.ACCENT)
+        t.tag_configure("picked", background="#ffd9d9")
+        t.tag_configure("picked_body", background="#ffd9d9")
+        t.tag_raise("picked")
         t.tag_raise("sel")
+        t.bind("<ButtonRelease-1>", self.on_click)
         t.bind("<Key>", self._block_edit)
         t.bind("<Button-3>", self.text_menu)
         self.tctx = tk.Menu(self.top, tearoff=0)
@@ -282,6 +316,21 @@ class HistoryWindow:
             b = ttk.Button(bottom, text="Close", width=10, command=self.top.destroy)
         b.pack(side="right", padx=10, pady=8)
 
+        def button(text, command, kind="secondary", width=14):
+            if style and hasattr(style, "make_button"):
+                new = style.make_button(bottom, text, command, kind=kind,
+                                        width=width)
+            else:
+                new = ttk.Button(bottom, text=text, width=width,
+                                 command=command)
+            new.pack(side="right", padx=(0, 8), pady=8)
+            return new
+
+        self.del_btn = button("Delete selected", self.delete_selected,
+                              "primary", 20)
+        button("Clear", lambda: self.pick_all(False), width=8)
+        button("Select all", lambda: self.pick_all(True), width=10)
+
     def bind_keys(self):
         t = self.top
         t.bind("<Escape>", lambda e: t.destroy())
@@ -294,6 +343,7 @@ class HistoryWindow:
         self.search_entry.bind("<Return>", lambda e: self.next_match(1))
         self.search_entry.bind("<Shift-Return>", lambda e: self.next_match(-1))
         self.tree.bind("<Delete>", lambda e: self.delete_chat())
+        self.text.bind("<Delete>", lambda e: self.delete_selected() or "break")
 
     def _block_edit(self, e):
         if (e.state & 0x4) and e.keysym.lower() in ("c", "a"):
@@ -307,10 +357,15 @@ class HistoryWindow:
 
     # ---------------- contacts / chat ----------------
     def load_contacts(self, select=None):
-        names = self.db_contacts(self.search_var.get().strip())
+        found = self.db_contacts(self.search_var.get().strip())
         self.tree.delete(*self.tree.get_children())
-        for n in names:
-            self.tree.insert("", "end", iid=n, text=" " + n, image=self.ico_other)
+        self.convs = {}
+        for iid, scope, key, title in found:
+            self.convs[iid] = (scope, key, title)
+            label = f" {title}" if scope == "chat" else f" 👥 {title}"
+            self.tree.insert("", "end", iid=iid, text=label, image=self.ico_other)
+        names = list(self.convs)
+        select = self.tree_id(select)
         if names:
             target = select if select in names else (
                 self.current if self.current in names else names[0])
@@ -321,10 +376,29 @@ class HistoryWindow:
             self.current = None
             self.show_chat()
 
+    def tree_id(self, name):
+        """A contact name, a group id or a tree id -> tree id."""
+        for iid in (name, f"u:{name}", f"g:{name}"):
+            if iid in self.convs:
+                return iid
+        return None
+
     def select_contact(self, name):
-        if self.tree.exists(name):
-            self.tree.selection_set(name)
-            self.tree.see(name)
+        iid = self.tree_id(name)
+        if iid:
+            self.tree.selection_set(iid)
+            self.tree.see(iid)
+
+    def title(self):
+        return self.convs[self.current][2]
+
+    def refresh(self):
+        """Messages changed elsewhere: redraw, keeping the selection."""
+        picked = set(self.picked)
+        if self.current in self.convs:
+            self.show_chat()
+            self.picked = picked & set(self.rows)
+            self.paint_picks()
 
     def on_select_contact(self, _=None):
         sel = self.tree.selection()
@@ -343,24 +417,113 @@ class HistoryWindow:
         t.config(state="normal")
         t.delete("1.0", "end")
         self.matches, self.match_pos = [], -1
+        self.picked, self.rows = set(), {}
+        self.update_button()
         if not self.current:
             self.status.config(text="No history found")
             return
-        rows = self.db_messages(self.current)
-        for ts, sender, body in rows:
+        scope, key, title = self.convs[self.current]
+        rows = msgdelete.rows(self.me, scope, key)
+        for row in rows:
+            row_id, _uid, sender, body, ts, _kind = row
+            self.rows[row_id] = row
             out = sender == self.me
             start = t.index("end-1c")
+            t.insert("end", "☐ ", ("pick",))
             t.image_create("end", image=self.ico_me if out else self.ico_other)
             t.insert("end", " ")
             t.insert("end", "➜", "arrow")
             t.insert("end", " ")
             t.image_create("end", image=self.ico_other if out else self.ico_me)
-            t.insert("end", f" {fmt_ts(ts)} ({'Outgoing' if out else 'Incoming'}):\n", "head")
+            way = "Outgoing" if out else "Incoming"
+            if scope != "chat" and not out:
+                way += f", {sender}"
+            t.insert("end", f" {fmt_ts(ts)} ({way}):\n", "head")
             t.insert("end", body + "\n", "body")
             t.tag_add("out" if out else "inc", start, "end-1c")
+            t.tag_add(f"m{row_id}", start, "end-1c")
         self.highlight(self.search_var.get().strip())
         t.yview_moveto(0 if self.matches else 1)
-        self.status.config(text=f"{self.current}  |  {len(rows)} message(s)")
+        self.status.config(
+            text=f"{title}  |  {len(rows)} message(s)  |  click to select")
+
+    # ---------------- selecting / deleting messages ----------------
+    def on_click(self, e):
+        t = self.text
+        if t.tag_ranges("sel"):          # the user is selecting text to copy
+            return
+        index = t.index(f"@{e.x},{e.y}")
+        for tag in t.tag_names(index):
+            if tag[:1] == "m" and tag[1:].isdigit():
+                self.picked ^= {int(tag[1:])}
+                self.paint_picks()
+                return
+
+    def pick_all(self, on):
+        self.picked = set(self.rows) if on else set()
+        self.paint_picks()
+
+    def paint_picks(self):
+        t = self.text
+        t.tag_remove("picked", "1.0", "end")
+        for row_id in self.rows:
+            ranges = t.tag_ranges(f"m{row_id}")
+            if not ranges:
+                continue
+            start, end = ranges[0], ranges[-1]
+            on = row_id in self.picked
+            box = "☑" if on else "☐"
+            if t.get(start) != box:
+                tags = t.tag_names(start)
+                t.delete(start)
+                t.insert(start, box, tags)
+            if on:
+                t.tag_add("picked", start, end)
+        self.update_button()
+
+    def update_button(self):
+        if hasattr(self, "del_btn"):
+            count = len(self.picked)
+            self.del_btn.config(
+                text=f"Delete selected ({count})" if count else "Delete selected")
+
+    def delete_selected(self):
+        if not self.picked or self.current not in self.convs:
+            messagebox.showinfo(
+                "Delete messages", "Pehle messages par click karke select karein.",
+                parent=self.top)
+            return
+        scope, key, _title = self.convs[self.current]
+        chosen = [self.rows[i] for i in sorted(self.picked)]
+        mine = [r for r in chosen
+                if r[2] == self.me and r[1] and r[5] == "message"]
+        others = len(chosen) - len(mine)
+
+        text = f"{len(chosen)} message(s) delete karne hain?\n"
+        if mine:
+            text += (f"\n• {len(mine)} aap ke bheje hue: aap ki chat se aur jin ko "
+                     "bheje the un ki chat se bhi delete honge.")
+        if others:
+            text += (f"\n• {others} doosre message: sirf aap ke PC se "
+                     "delete honge.")
+        text += "\n\nYeh wapas nahi aa sakte."
+        if not messagebox.askyesno("Delete messages", text, icon="warning",
+                                   default="no", parent=self.top):
+            return
+
+        try:
+            count = msgdelete.delete(self.me, scope, key, list(self.picked))
+        except sqlite3.Error as e:
+            messagebox.showerror("Database Error", str(e), parent=self.top)
+            return
+        if scope != "chat":
+            groupfiles.delete_message_files(
+                self.top, self.me, key, [r[3] for r in chosen if r[2] != self.me])
+        self.show_chat()
+        note = f"{count} message(s) delete ho gaye."
+        if mine:
+            note += " Offline users ke PC se baad mein delete honge."
+        self.status.config(text=note)
 
     def highlight(self, query):
         if not query:
@@ -385,7 +548,7 @@ class HistoryWindow:
         t.tag_add("cur", a, b)
         t.see(a)
         self.status.config(
-            text=f"{self.current}  |  match {self.match_pos + 1} of {len(self.matches)}")
+            text=f"{self.title()}  |  match {self.match_pos + 1} of {len(self.matches)}")
         return "break"
 
     # ---------------- menus ----------------
@@ -404,9 +567,13 @@ class HistoryWindow:
 
     # ---------------- text builders ----------------
     def chat_text(self, peer):
-        lines = [f"Chat history: {self.me}  <->  {peer}", "=" * 50]
+        scope, _key, title = self.convs[peer]
+        lines = [f"Chat history: {self.me}  <->  {title}", "=" * 50]
         for ts, sender, body in self.db_messages(peer):
-            lines.append(f"{fmt_ts(ts)} ({'Outgoing' if sender == self.me else 'Incoming'}):")
+            way = "Outgoing" if sender == self.me else "Incoming"
+            if scope != "chat" and sender != self.me:
+                way += f", {sender}"
+            lines.append(f"{fmt_ts(ts)} ({way}):")
             lines += [f"    {ln}" for ln in body.split("\n")]
             lines.append("")
         return "\n".join(lines)
@@ -452,7 +619,8 @@ class HistoryWindow:
             self._send_to_printer(self.chat_text(self.current))
 
     def print_all(self):
-        names = self.db_contacts()
+        self.search_var.set("")          # list every conversation
+        names = list(self.convs)
         if not names:
             messagebox.showinfo("Print", "Koi history maujood nahi.", parent=self.top)
             return
@@ -462,7 +630,7 @@ class HistoryWindow:
         if not self.need_chat():
             return
         win = tk.Toplevel(self.top)
-        win.title(f"Print preview - {self.current}")
+        win.title(f"Print preview - {self.title()}")
         win.geometry("620x520")
         win.configure(bg=self.BG)
         txt = tk.Text(win, font=("Consolas", 10), wrap="word", bg="#ffffff",
@@ -481,7 +649,7 @@ class HistoryWindow:
             return
         path = filedialog.asksaveasfilename(
             parent=self.top, title="Save chat history", defaultextension=".txt",
-            initialfile=f"{self.current}_history",
+            initialfile=f"{self.title()}_history",
             filetypes=[("Text file", "*.txt"), ("CSV file", "*.csv"),
                        ("JSON file", "*.json")])
         if not path:
@@ -496,10 +664,10 @@ class HistoryWindow:
                     w = csv.writer(f)
                     w.writerow(["contact", "direction", "timestamp", "text"])
                     for ts, d, b in rows:
-                        w.writerow([self.current, d, ts, b])
+                        w.writerow([self.title(), d, ts, b])
             elif ext == ".json":
                 with open(path, "w", encoding="utf-8") as f:
-                    json.dump([{"contact": self.current, "direction": d,
+                    json.dump([{"contact": self.title(), "direction": d,
                                 "timestamp": ts, "text": b} for ts, d, b in rows],
                               f, indent=2, ensure_ascii=False)
             else:
@@ -510,6 +678,7 @@ class HistoryWindow:
             messagebox.showerror("Save", f"File save nahi ho saki:\n{ex}", parent=self.top)
 
     def import_history(self):
+        """Imports into personal chats."""
         path = filedialog.askopenfilename(
             parent=self.top, title="Import history",
             filetypes=[("JSON / CSV", "*.json *.csv"), ("All files", "*.*")])
@@ -550,12 +719,29 @@ class HistoryWindow:
         messagebox.showinfo("Import", f"{count} message(s) import ho gaye.", parent=self.top)
 
     def delete_chat(self):
+        """The whole history of one conversation, on this PC only."""
         if not self.need_chat():
             return
-        if messagebox.askyesno(
+        scope, key, title = self.convs[self.current]
+        if not messagebox.askyesno(
                 "Delete history",
-                f"'{self.current}' ke saath poori history delete karni hai?\n"
-                "Yeh wapas nahi aa sakti.", icon="warning", parent=self.top):
-            self.db_delete(self.current)
-            self.current = None
-            self.load_contacts()
+                f"'{title}' ki poori history sirf is PC se delete karni hai?\n"
+                "Sab ki chat se delete karne ke liye: Select all, phir "
+                "Delete selected.\n\nYeh wapas nahi aa sakti.",
+                icon="warning", default="no", parent=self.top):
+            return
+        table = {"chat": None, "general": "group_messages",
+                 "group": "custom_group_messages"}[scope]
+        if scope == "chat":
+            self.q("DELETE FROM messages WHERE (sender=? AND receiver=?) "
+                   "OR (sender=? AND receiver=?)", (self.me, key, key, self.me))
+        elif scope == "general":
+            self.q(f"DELETE FROM {table} WHERE viewer=? AND group_id=?",
+                   (self.me, key))
+        else:
+            self.q(f"DELETE FROM {table} WHERE group_id=?", (key,))
+        msgdelete.changed(scope, key)
+        if scope != "chat":
+            groupfiles.delete_files(self.top, self.me, key)
+        self.current = None
+        self.load_contacts()

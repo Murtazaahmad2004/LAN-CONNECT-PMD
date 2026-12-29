@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from tkinter import messagebox
 
 import groupfiles
+import msgdelete
 import style
 import uikit as ui
 
@@ -141,6 +142,10 @@ def send_to_members(send_json, local_user, gid, kind, text=None, uid=None):
     if text is not None:
         obj["text"] = text
         obj["id"] = uid
+    if uid:
+        for member in members:
+            if member != local_user:
+                msgdelete.sent_to(uid, member)
     return [m for m in members
             if m != local_user and not send_json(m, dict(obj))]
 
@@ -194,6 +199,11 @@ def start_outbox(send_json, local_user):
 
 def stop_outbox():
     _outbox_stop.set()
+
+
+def get_history_window(parent, local_user, gid):
+    import history_viewer
+    return history_viewer.open_history(parent, _DB, local_user, select=gid)
 
 
 def delete_group_local(gid):
@@ -331,6 +341,8 @@ def handle_incoming(local_user, msg):
     text = str(msg.get("text", ""))
     uid = str(msg.get("id", "")).strip() or None
     if not sender or sender not in existing[2] or not text.strip():
+        return None
+    if msgdelete.is_deleted(local_user, sender, uid):
         return None
 
     _run("INSERT OR IGNORE INTO custom_group_messages "
@@ -521,7 +533,7 @@ class GroupWindow:
         self.subtitle, actions = ui.window_header(
             self.top, name, self._member_text(len(members)))
         ui.header_button(actions, "Members", self.show_members)
-        ui.header_button(actions, "🗑 Delete chat", self.delete_chat)
+        ui.header_button(actions, "🗑 Delete history", self.delete_history).config(width=14)
 
         # ---- composer (packed before the chat so it stays visible)
         self.box, self.status = ui.build_composer(
@@ -589,22 +601,14 @@ class GroupWindow:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def delete_chat(self):
-        if not messagebox.askyesno(
-                "Delete chat",
-                "Delete the whole chat history of this group on this PC?\n"
-                "Other members keep their copy. This cannot be undone.",
-                icon="warning", parent=self.top):
-            return
-        try:
-            _run("DELETE FROM custom_group_messages WHERE group_id = ?",
-                 (self.gid,))
-        except sqlite3.Error as e:
-            messagebox.showerror("Database Error", str(e), parent=self.top)
-            return
+    def delete_history(self):
+        get_history_window(self.top.master, self.local, self.gid)
+
+    def reload(self):
+        """Messages were deleted: draw the chat again."""
         self.view.clear()
-        groupfiles.delete_files(self.top, self.local, self.gid)
-        ui.set_status(self.status, "Chat history deleted.")
+        for sender, text, ts in get_messages(self.gid):
+            self._show(sender, text, ts)
 
     def attach_files(self):
         group = get_group(self.gid)

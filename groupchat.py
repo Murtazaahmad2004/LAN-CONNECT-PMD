@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from tkinter import messagebox
 
 import groupfiles
+import msgdelete
 import style
 import uikit as ui
 
@@ -224,6 +225,8 @@ def handle_incoming(me, msg):
         if not text.strip():
             return None
         add_members(me, [me, sender])
+        if msgdelete.is_deleted(me, sender, uid):
+            return None
         if not save_message(me, uid, sender, text):
             return None
         return {"kind": "msg", "sender": sender, "text": text}
@@ -317,7 +320,7 @@ class GroupWindow:
         ui.header_button(actions, "＋ Add", self.add_members_dialog, "primary")
         ui.header_button(actions, "Remove", self.remove_dialog)
         ui.header_button(actions, "Leave", self.leave_group)
-        ui.header_button(actions, "🗑 Delete chat", self.delete_chat)
+        ui.header_button(actions, "🗑 Delete history", self.delete_history).config(width=14)
 
         # ---- composer (packed before the chat so it stays visible)
         self.input, self.status = ui.build_composer(
@@ -399,22 +402,17 @@ class GroupWindow:
         self.sync_new()
 
     # ---------------- delete history ----------------
-    def delete_chat(self):
-        if not messagebox.askyesno(
-                "Delete chat",
-                "Delete the whole chat history of this group on this PC?\n"
-                "Other members keep their copy. This cannot be undone.",
-                icon="warning", parent=self.top):
-            return
-        try:
-            _q("DELETE FROM group_messages WHERE viewer=? AND group_id=?",
-               (self.me, GROUP_ID))
-        except sqlite3.Error as e:
-            messagebox.showerror("Database Error", str(e), parent=self.top)
-            return
+    def delete_history(self):
+        import history_viewer
+
+        history_viewer.open_history(
+            self.top.master, _DB, self.me, select=GROUP_ID)
+
+    def reload(self):
+        """Messages were deleted: draw the chat again."""
         self.chat.clear()
-        groupfiles.delete_files(self.top, self.me, GROUP_ID)
-        ui.set_status(self.status, "Chat history deleted.")
+        self.last_id = 0
+        self.sync_new()
 
     # ---------------- sending ----------------
     def attach_files(self):
@@ -450,6 +448,8 @@ class GroupWindow:
         self.sync_new()
         self.input.clear()
         ui.set_status(self.status, "Sending...")
+        for member in targets:
+            msgdelete.sent_to(uid, member)
 
         def done(ok, failed):
             if failed:

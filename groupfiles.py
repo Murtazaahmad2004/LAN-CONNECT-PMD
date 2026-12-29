@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox
 
 import filestore
 import filetransfer
+import msgdelete
 import style
 import uikit as ui
 
@@ -80,6 +81,45 @@ def delete_files(parent, viewer, gid):
     for path in paths:
         try:
             os.remove(path)
+        except OSError:
+            failed.append(os.path.basename(path))
+    if failed:
+        messagebox.showwarning(
+            "Delete files",
+            "Could not delete (the file may be open):\n" + "\n".join(failed),
+            parent=parent)
+
+
+def delete_message_files(parent, viewer, gid, texts):
+    """After messages were deleted: asks whether their received files should
+    be removed too. Only files recorded as received in this group."""
+    paths = []
+    for text in texts:
+        lines = str(text).split("\n")
+        for name_line, path_line in zip(lines, lines[1:]):
+            match = _FILE_LINE.match(name_line)
+            if match and path_line.startswith("Saved to: "):
+                path = os.path.normpath(os.path.join(
+                    path_line[len("Saved to: "):], match.group(1)))
+                if os.path.isfile(path) and _sql(
+                        "SELECT 1 FROM group_received WHERE viewer=? AND "
+                        "gid=? AND path=?", (viewer, gid, path)):
+                    paths.append(path)
+    if not paths:
+        return
+    names = "\n".join(os.path.basename(p) for p in paths[:10])
+    if not messagebox.askyesno(
+            "Delete files",
+            f"Also delete {len(paths)} received file(s) from the folder?\n\n"
+            f"{names}\n\nThey are deleted permanently.",
+            icon="warning", default="no", parent=parent):
+        return
+    failed = []
+    for path in paths:
+        try:
+            os.remove(path)
+            _sql("DELETE FROM group_received WHERE viewer=? AND gid=? AND path=?",
+                 (viewer, gid, path))
         except OSError:
             failed.append(os.path.basename(path))
     if failed:
@@ -187,7 +227,7 @@ def send_files(window, me, gid, title, members, on_sent):
                 status, detail, uid = _service.send_file(
                     member, path, tracker, group=gid)
                 if status == "sent":
-                    delivered.append(uid)
+                    delivered.append((member, uid))
                 else:
                     reason = {"declined": "declined",
                               "skipped": "already has this file",
@@ -204,8 +244,11 @@ def send_files(window, me, gid, title, members, on_sent):
                 text = (f"📎 {name} ({size})\n"
                         f"Sent from: {os.path.dirname(full)}\n"
                         f"Sent to {len(delivered)} of {len(targets)} member(s)")
+                local_uid = uuid.uuid4().hex
+                for member, uid in delivered:
+                    msgdelete.sent_to(local_uid, member, uid)
                 try:
-                    window.top.after(0, on_sent, uuid.uuid4().hex, text)
+                    window.top.after(0, on_sent, local_uid, text)
                 except (tk.TclError, RuntimeError):
                     pass
 
