@@ -32,12 +32,19 @@ _load_bundled_fonts()
 
 
 def _installed_families():
-    """Names of the fonts installed on this computer (lower case -> real name)."""
+    """Names of the fonts installed on this computer (lower case -> real name).
+
+    On Windows no Tk window is created: a temporary window made just to list
+    the fonts flashes on screen before the login window. Segoe UI is part of
+    Windows and Poppins comes with the app, so there is nothing to ask."""
+    if sys.platform.startswith("win"):
+        names = ["Segoe UI", "Segoe UI Semibold", "Arial"]
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        if os.path.exists(os.path.join(base, "fonts", "Poppins-Regular.ttf")):
+            names.append("Poppins")
+        return {name.lower(): name for name in names}
     try:
         probe = tk.Tk()
-        probe.attributes("-alpha", 0.0)          # invisible
-        probe.overrideredirect(True)             # title bar nahi
-        probe.geometry("1x1+-10000+-10000")      # screen se bahar
         probe.withdraw()
         try:
             return {name.lower(): name for name in tkfont.families(probe)}

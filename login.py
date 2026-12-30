@@ -21,6 +21,8 @@ CARD_WIDTH = 340
 
 def show_login():
     win = tk.Tk()
+    # hidden while it is built, otherwise a small empty window flashes first
+    win.withdraw()
 
     win.title("Nexo Lan Messenger - Login")
 
