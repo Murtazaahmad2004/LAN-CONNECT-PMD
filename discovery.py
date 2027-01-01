@@ -15,6 +15,23 @@ ROSTER_LIMIT = 30
 
 INSTANCE_ID = str(uuid.uuid4())
 
+# What discovery did on this PC (next to the app), to find network problems
+LOG_FILE = netconfig._data_path("discovery_log.txt")
+_logged = set()
+
+
+def _log(text, fresh=False):
+    """Prints and saves `text` once per run."""
+    if text in _logged and not fresh:
+        return
+    _logged.add(text)
+    print("[DISCOVERY]", text)
+    try:
+        with open(LOG_FILE, "w" if fresh else "a", encoding="utf-8") as f:
+            f.write(time.strftime("%H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+
 def get_local_ip():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
@@ -101,6 +118,10 @@ class LANDiscovery:
 
         self.running = True
 
+        _logged.clear()
+        _log(f"Started as '{self.username}', my IP {self.local_ip}, sending to "
+             f"{self.targets}, tag '{self.network_tag}'", fresh=True)
+
         threading.Thread(
             target=self._broadcast_loop,
             daemon=True
@@ -157,7 +178,13 @@ class LANDiscovery:
         fails (e.g. no route) does not stop the others."""
         data = json.dumps(self._make_packet()).encode("utf-8")
 
-        for address in list(self.targets):
+        # also straight to the computers already seen: helps when a Wi-Fi
+        # delivers broadcasts in only one direction
+        with self.lock:
+            peers = [u["ip"] for u in self.users.values()
+                     if u["ip"] and u["status"] != "Offline"]
+
+        for address in list(dict.fromkeys(list(self.targets) + peers)):
             try:
                 sock.sendto(data, (address, DISCOVERY_PORT))
                 self._send_errors.pop(address, None)
@@ -168,7 +195,7 @@ class LANDiscovery:
                 # Print each problem once, not every few seconds
                 if self._send_errors.get(address) != str(error):
                     self._send_errors[address] = str(error)
-                    print(f"Broadcast error ({address}):", error)
+                    _log(f"Could not send to {address}: {error}")
 
     def _broadcast_once(self):
         sock = socket.socket(
@@ -223,8 +250,13 @@ class LANDiscovery:
         )
 
         try:
-            sock.bind(("", DISCOVERY_PORT))
+            try:
+                sock.bind(("", DISCOVERY_PORT))
+            except OSError as error:
+                _log(f"CANNOT LISTEN on UDP {DISCOVERY_PORT}: {error}")
+                return
             sock.settimeout(1)
+            _log(f"Listening on UDP {DISCOVERY_PORT}")
 
             while self.running:
                 # Check for silent computers (crashed / unplugged) every
@@ -239,8 +271,13 @@ class LANDiscovery:
                 except socket.timeout:
                     self._check_timeouts()
                     continue
-                except OSError:
-                    break
+                except OSError as error:
+                    if not self.running:
+                        break
+                    # one bad packet must not stop discovery for good
+                    _log(f"Receive error: {error}")
+                    time.sleep(0.2)
+                    continue
 
                 try:
                     packet = json.loads(data.decode("utf-8"))
@@ -259,11 +296,18 @@ class LANDiscovery:
                     if instance_id == INSTANCE_ID:
                         continue
 
+                    _log(f"Heard '{username}' at {address[0]}")
+                    if username == self.username:
+                        _log(f"{address[0]} uses the SAME user name as this PC "
+                             "- it is not shown in the list")
+
                     # Only computers with the same network tag see each other
                     packet_tag = packet.get("tag", "")
                     if not isinstance(packet_tag, str):
                         packet_tag = ""
                     if packet_tag != self.network_tag:
+                        _log(f"Ignored {address[0]}: network tag '{packet_tag}' "
+                             f"is not '{self.network_tag}'")
                         continue
 
                     if (
@@ -364,7 +408,11 @@ class LANDiscovery:
 
     def _notify_update(self):
         if self.on_update:
-            self.on_update(self.get_users())
+            try:
+                self.on_update(self.get_users())
+            except Exception as error:
+                # e.g. the window is not ready yet: keep listening
+                _log(f"Screen update failed: {error}")
 
     def get_users(self):
         with self.lock:
