@@ -64,16 +64,17 @@ _window = None
 
 
 def _load_logo(max_w=280, max_h=100):
-    """Logo from logo.ico (the same file the tray icon uses), or None."""
+    """NEXO logo (logo.png, or logo.ico if the png is missing), or None."""
     if Image is None:
         return None
-    try:
-        picture = Image.open(style.resource_path("logo.ico")).convert("RGBA")
-        picture.thumbnail((max_w, max_h), Image.LANCZOS)
-        return ImageTk.PhotoImage(picture)
-    except Exception as error:
-        print("[ABOUT] Logo not loaded:", error)
-        return None
+    for name in ("logo.png", "logo.ico"):
+        try:
+            picture = Image.open(style.resource_path(name)).convert("RGBA")
+            picture.thumbnail((max_w, max_h), Image.LANCZOS)
+            return ImageTk.PhotoImage(picture)
+        except Exception as error:
+            print(f"[ABOUT] {name} not loaded:", error)
+    return None
 
 
 def open_about(parent):
